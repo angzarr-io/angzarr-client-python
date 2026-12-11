@@ -247,10 +247,17 @@ def escaped(exc: BaseException) -> CodedError:
 
 def as_cause(exc: BaseException) -> dict[str, str]:
     """A failing applier's or fold's failure as the ``cause`` args of the
-    ``ANGZARR_REASON_FOLD_FAILED`` it causes: a handler bug's own cause (none
-    for an unclassified error), a refusal's key, any other coded error's key
-    and args."""
-    coded = escaped(exc)
-    if coded.code == UNHANDLED_HANDLER_ERROR:
-        return coded.extras
-    return flatten(reason_args.CAUSE, coded.code, coded.extras)
+    ``ANGZARR_REASON_FOLD_FAILED`` it causes, as Rust's router flattens it: a
+    coded error's whole diagnostic (a :class:`Bug` is
+    ``ANGZARR_REASON_UNHANDLED_HANDLER_ERROR`` with its own cause beneath,
+    ``cause.cause``), a refusal's key, ``ANGZARR_REASON_HANDLER_PANICKED`` for
+    any other exception, and none for an unclassified error. Logs what
+    escaped."""
+    if isinstance(exc, CodedError):
+        return flatten(reason_args.CAUSE, exc.code, exc.extras)
+    if isinstance(exc, Refused):
+        return {reason_args.CAUSE: exc.key}
+    _log.error("applier_escaped", exc_info=exc)
+    if isinstance(exc, UnclassifiedError):
+        return {}
+    return {reason_args.CAUSE: HANDLER_PANICKED}
