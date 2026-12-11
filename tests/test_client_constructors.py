@@ -28,7 +28,7 @@ def channels(monkeypatch):
     """Replace grpc.insecure_channel with a factory of recorded mock channels."""
     made: list[tuple[str, Mock]] = []
 
-    def factory(target):
+    def factory(target, options=()):
         ch = Mock(spec=grpc.Channel)
         made.append((target, ch))
         return ch

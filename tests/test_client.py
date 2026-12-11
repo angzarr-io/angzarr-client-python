@@ -15,6 +15,7 @@ from angzarr_client._pb import (
     Query,
 )
 from angzarr_client.client import (
+    _CHANNEL_OPTIONS,
     CommandHandlerClient,
     DomainClient,
     QueryClient,
@@ -63,7 +64,7 @@ class TestQueryClient:
         """connect creates client from endpoint."""
         mock_channel.return_value = Mock(spec=grpc.Channel)
         client = QueryClient.connect("localhost:9000")
-        mock_channel.assert_called_once_with("localhost:9000")
+        mock_channel.assert_called_once_with("localhost:9000", _CHANNEL_OPTIONS)
         assert client is not None
 
     @patch.dict(os.environ, {"TEST_ENDPOINT": "env-host:9000"})
@@ -72,7 +73,7 @@ class TestQueryClient:
         """from_env uses environment variable."""
         mock_channel.return_value = Mock(spec=grpc.Channel)
         QueryClient.from_env("TEST_ENDPOINT", "default:8000")
-        mock_channel.assert_called_once_with("env-host:9000")
+        mock_channel.assert_called_once_with("env-host:9000", _CHANNEL_OPTIONS)
 
     @patch("angzarr_client.client.grpc.insecure_channel")
     def test_from_env_uses_default(self, mock_channel: Mock) -> None:
@@ -81,7 +82,7 @@ class TestQueryClient:
         # (clearing all breaks mutmut which needs MUTANT_UNDER_TEST)
         mock_channel.return_value = Mock(spec=grpc.Channel)
         QueryClient.from_env("QUERY_CLIENT_NONEXISTENT_VAR_12345", "default:8000")
-        mock_channel.assert_called_once_with("default:8000")
+        mock_channel.assert_called_once_with("default:8000", _CHANNEL_OPTIONS)
 
     def test_get_event_book_success(self) -> None:
         """get_event_book returns EventBook on success."""
@@ -166,7 +167,7 @@ class TestCommandHandlerClient:
         """connect creates client from endpoint."""
         mock_channel.return_value = Mock(spec=grpc.Channel)
         CommandHandlerClient.connect("localhost:9000")
-        mock_channel.assert_called_once_with("localhost:9000")
+        mock_channel.assert_called_once_with("localhost:9000", _CHANNEL_OPTIONS)
 
     @patch.dict(os.environ, {"AGG_ENDPOINT": "agg-host:9000"})
     @patch("angzarr_client.client.grpc.insecure_channel")
@@ -174,7 +175,7 @@ class TestCommandHandlerClient:
         """from_env uses environment variable."""
         mock_channel.return_value = Mock(spec=grpc.Channel)
         CommandHandlerClient.from_env("AGG_ENDPOINT", "default:8000")
-        mock_channel.assert_called_once_with("agg-host:9000")
+        mock_channel.assert_called_once_with("agg-host:9000", _CHANNEL_OPTIONS)
 
     def test_handle_success(self) -> None:
         """handle returns the CommandResult of Handle (DECISION)."""
@@ -229,7 +230,7 @@ class TestDomainClient:
         """connect creates client from endpoint."""
         mock_channel.return_value = Mock(spec=grpc.Channel)
         DomainClient.connect("localhost:9000")
-        mock_channel.assert_called_once_with("localhost:9000")
+        mock_channel.assert_called_once_with("localhost:9000", _CHANNEL_OPTIONS)
 
     @patch.dict(os.environ, {"DOMAIN_ENDPOINT": "domain-host:9000"})
     @patch("angzarr_client.client.grpc.insecure_channel")
@@ -237,7 +238,7 @@ class TestDomainClient:
         """from_env uses environment variable."""
         mock_channel.return_value = Mock(spec=grpc.Channel)
         DomainClient.from_env("DOMAIN_ENDPOINT", "default:8000")
-        mock_channel.assert_called_once_with("domain-host:9000")
+        mock_channel.assert_called_once_with("domain-host:9000", _CHANNEL_OPTIONS)
 
     def test_execute_delegates_to_command_handler(self) -> None:
         """execute delegates the book to command_handler.handle."""

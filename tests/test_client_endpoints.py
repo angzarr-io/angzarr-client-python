@@ -3,7 +3,12 @@
 import grpc
 import pytest
 
-from angzarr_client.client import TransportMode, _create_channel, resolve_ch_endpoint
+from angzarr_client.client import (
+    _CHANNEL_OPTIONS,
+    TransportMode,
+    _create_channel,
+    resolve_ch_endpoint,
+)
 
 _ENV_VARS = ("ANGZARR_MODE", "ANGZARR_UDS_BASE", "ANGZARR_NAMESPACE", "ANGZARR_CH_PORT")
 
@@ -53,19 +58,32 @@ class TestResolveChEndpoint:
 
 @pytest.fixture
 def channel_calls(monkeypatch):
-    """Record the targets and credentials handed to grpc channel factories."""
+    """Record the targets and credentials handed to grpc channel factories,
+    and hold every channel to its own subchannels (``_CHANNEL_OPTIONS``)."""
     calls: list[tuple] = []
     creds = object()
-    monkeypatch.setattr(
-        grpc, "insecure_channel", lambda target: calls.append(("insecure", target))
-    )
-    monkeypatch.setattr(
-        grpc,
-        "secure_channel",
-        lambda target, c: calls.append(("secure", target, c)),
-    )
+
+    def insecure(target, options):
+        assert options == _CHANNEL_OPTIONS
+        calls.append(("insecure", target))
+
+    def secure(target, c, options):
+        assert options == _CHANNEL_OPTIONS
+        calls.append(("secure", target, c))
+
+    monkeypatch.setattr(grpc, "insecure_channel", insecure)
+    monkeypatch.setattr(grpc, "secure_channel", secure)
     monkeypatch.setattr(grpc, "ssl_channel_credentials", lambda: creds)
     return calls, creds
+
+
+def test_every_channel_keeps_its_own_subchannels():
+    # Why: gRPC shares subchannels process-wide by address, so without a
+    # local pool a new client to an endpoint that just failed inherits the
+    # failed connection's reconnect backoff and fails fast while the server
+    # is up again (parity/client/connection.feature: a new connection is
+    # independent of a failed one).
+    assert ("grpc.use_local_subchannel_pool", 1) in _CHANNEL_OPTIONS
 
 
 class TestCreateChannel:

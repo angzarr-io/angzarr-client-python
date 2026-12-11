@@ -79,6 +79,14 @@ def resolve_ch_endpoint(
         return f"ch-{domain}.{ns}.svc:{p}"
 
 
+# Every channel a client opens keeps its own subchannels. gRPC otherwise
+# shares subchannels process-wide by address, so a new client to an endpoint
+# that just failed would inherit the failed connection's reconnect backoff
+# and fail fast while the server is up again: a new connection must be
+# independent of a failed one (parity/client/connection.feature).
+_CHANNEL_OPTIONS = (("grpc.use_local_subchannel_pool", 1),)
+
+
 def _create_channel(endpoint: str) -> grpc.Channel:
     """Create a gRPC channel for the given endpoint.
 
@@ -103,19 +111,23 @@ def _create_channel(endpoint: str) -> grpc.Channel:
     grpc-python <-> tonic.
     """
     if endpoint.startswith("./"):
-        return grpc.insecure_channel(f"unix:{endpoint}")
+        return grpc.insecure_channel(f"unix:{endpoint}", _CHANNEL_OPTIONS)
     elif endpoint.startswith("/"):
-        return grpc.insecure_channel(f"unix://{endpoint}")
+        return grpc.insecure_channel(f"unix://{endpoint}", _CHANNEL_OPTIONS)
     elif endpoint.startswith("unix:"):
-        return grpc.insecure_channel(endpoint)
+        return grpc.insecure_channel(endpoint, _CHANNEL_OPTIONS)
     elif endpoint.startswith("https://"):
         return grpc.secure_channel(
-            endpoint[len("https://") :].rstrip("/"), grpc.ssl_channel_credentials()
+            endpoint[len("https://") :].rstrip("/"),
+            grpc.ssl_channel_credentials(),
+            _CHANNEL_OPTIONS,
         )
     elif endpoint.startswith("http://"):
-        return grpc.insecure_channel(endpoint[len("http://") :].rstrip("/"))
+        return grpc.insecure_channel(
+            endpoint[len("http://") :].rstrip("/"), _CHANNEL_OPTIONS
+        )
     else:
-        return grpc.insecure_channel(endpoint)
+        return grpc.insecure_channel(endpoint, _CHANNEL_OPTIONS)
 
 
 # grpc-python raises ``ValueError`` with this message when an RPC is
