@@ -1,12 +1,7 @@
-"""Step defs for features/client/query_builder.feature.
+"""Step defs for parity/client/query_builder.feature.
 
 Calls the real `angzarr_client.builder.QueryBuilder` with a recording
-mock QueryClient. Mirrors the Rust pattern at
-`client-rust/main/tests/steps/query_builder.rs` (which already imports
-production code).
-
-Previously this file used a hand-rolled `_State` simulation that
-asserted against fake state — PARITY_AUDIT.md plan item P1.12.b.
+mock QueryClient.
 """
 
 from __future__ import annotations
@@ -105,7 +100,7 @@ def _given_query_client_impl(state: _World) -> None:
 # ---------------------------------------------------------------------------
 
 
-@when(parsers.parse('I build a query for domain "{domain}" root "{root}"'))
+@when(parsers.parse('I build a query for aggregate "{domain}" root "{root}"'))
 def _when_build_query_domain_root(state: _World, domain: str, root: str) -> None:
     state.domain = domain
     try:
@@ -116,7 +111,7 @@ def _when_build_query_domain_root(state: _World, domain: str, root: str) -> None
     _try_build(state)
 
 
-@when(parsers.parse('I build a query for domain "{domain}" without root'))
+@when(parsers.parse('I build a query for aggregate "{domain}" without root'))
 def _when_build_query_no_root(state: _World, domain: str) -> None:
     state.domain = domain
     state.has_root = False
@@ -124,7 +119,7 @@ def _when_build_query_no_root(state: _World, domain: str) -> None:
     _try_build(state)
 
 
-@when(parsers.parse('I build a query for domain "{domain}"'))
+@when(parsers.parse('I build a query for aggregate "{domain}"'))
 def _when_build_query_domain(state: _World, domain: str) -> None:
     state.domain = domain
     state.has_root = False
@@ -220,7 +215,7 @@ def _when_build_query_with(state: _World, docstring: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-@when(parsers.parse('I build and get_events for domain "{domain}" root "{root}"'))
+@when(parsers.parse('I build and get_events for aggregate "{domain}" root "{root}"'))
 def _when_get_events(state: _World, domain: str, root: str) -> None:
     try:
         state.root = UUID(root)
@@ -229,7 +224,7 @@ def _when_get_events(state: _World, domain: str, root: str) -> None:
     state.fetched_book = QueryBuilder(state.client, domain, state.root).get_event_book()  # type: ignore[arg-type]
 
 
-@when(parsers.parse('I build and get_pages for domain "{domain}" root "{root}"'))
+@when(parsers.parse('I build and get_pages for aggregate "{domain}" root "{root}"'))
 def _when_get_pages(state: _World, domain: str, root: str) -> None:
     try:
         state.root = UUID(root)
@@ -265,7 +260,7 @@ def _when_call_query_domain(state: _World, domain: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-@then(parsers.parse('the built query should have domain "{expected}"'))
+@then(parsers.parse('the built query should have aggregate "{expected}"'))
 def _then_query_domain(state: _World, expected: str) -> None:
     assert state.built is not None, state.build_error
     assert state.built.cover.aggregate == expected
@@ -296,7 +291,7 @@ def _then_query_range_selection(state: _World) -> None:
 @then(parsers.parse("the range lower bound should be {expected:d}"))
 def _then_range_lower(state: _World, expected: int) -> None:
     assert state.built is not None
-    assert state.built.range.lower == expected
+    assert state.built.range.lower.sequence == expected
 
 
 @then("the range upper bound should be empty")
@@ -308,7 +303,7 @@ def _then_range_upper_empty(state: _World) -> None:
 @then(parsers.parse("the range upper bound should be {expected:d}"))
 def _then_range_upper(state: _World, expected: int) -> None:
     assert state.built is not None
-    assert state.built.range.upper == expected
+    assert state.built.range.upper.sequence == expected
 
 
 @then("the built query should have temporal selection")
@@ -320,7 +315,7 @@ def _then_query_temporal_selection(state: _World) -> None:
 @then(parsers.parse("the point_in_time should be sequence {expected:d}"))
 def _then_point_in_time_sequence(state: _World, expected: int) -> None:
     assert state.built is not None
-    assert state.built.temporal.as_of_sequence == expected
+    assert state.built.temporal.as_of_sequence.sequence == expected
 
 
 @then("the point_in_time should be the parsed timestamp")
@@ -381,34 +376,22 @@ def _then_chained_query_values(state: _World) -> None:
     assert state.built is not None
     assert state.built.cover.edition == "test-branch"
     assert state.built.HasField("range")
-    assert state.built.range.lower == 10
+    assert state.built.range.lower.sequence == 10
 
 
 @then("the query should have temporal selection (last set)")
 def _then_temporal_last_set(state: _World) -> None:
-    """`range(5).as_of_sequence(10)` — last setter wins per scenario.
-
-    Rust uses a single `selection` slot that each setter overwrites
-    (`builder.rs:165, 180`). Python uses separate `_range` and
-    `_temporal` fields with `build()` preferring range. So this
-    assertion is true for Rust, false for Python. Surfaces audit
-    finding #23.
-    """
+    """`range(5).as_of_sequence(10)`: the query has one selection, and the
+    last one set wins."""
     assert state.built is not None
-    assert state.built.HasField("temporal"), (
-        "Python's QueryBuilder kept range selection instead of letting "
-        "the later as_of_sequence(10) win. See PARITY_AUDIT.md finding #23."
-    )
+    assert state.built.HasField("temporal")
 
 
 @then("the range selection should be replaced")
 def _then_range_replaced(state: _World) -> None:
     """Range must be cleared when temporal is set after it."""
     assert state.built is not None
-    assert not state.built.HasField("range"), (
-        "Range selection was not cleared by the later as_of_sequence call. "
-        "See PARITY_AUDIT.md finding #23."
-    )
+    assert not state.built.HasField("range")
 
 
 @then("the query should be sent to the query service")
@@ -433,7 +416,7 @@ def _then_metadata_stripped(state: _World) -> None:
     assert isinstance(state.fetched_pages, list)
 
 
-@then("I should receive a QueryBuilder for that domain and root")
+@then("I should receive a QueryBuilder for that aggregate and root")
 def _then_receive_query_builder(state: _World) -> None:
     assert state.builder is not None
     assert state.built is not None

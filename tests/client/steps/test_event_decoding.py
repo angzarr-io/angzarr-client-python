@@ -508,11 +508,8 @@ def _when_filter_for_type(state: _State, event_type: str) -> None:
 
 @then("decoding should succeed")
 def _then_decoding_succeeds(state: _State) -> None:
-    assert not state.decode_is_none, (
-        "decode returned None (likely a real type_url mismatch — see "
-        "PARITY_AUDIT.md finding #25 for the suffix-vs-full-name "
-        "divergence)"
-    )
+    # Names are compared exactly: a None here is a type-name mismatch.
+    assert not state.decode_is_none
     assert state.decoded_msg is not None
 
 

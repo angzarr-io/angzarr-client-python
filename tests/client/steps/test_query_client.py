@@ -231,7 +231,7 @@ def _when_query_correlation(state: _World, cid: str) -> None:
     state.books = state.client.get_correlated_events(correlation_for(cid))
 
 
-@when("I query events with empty domain")
+@when("I query events with empty aggregate")
 def _when_query_empty_domain(state: _World) -> None:
     state.fetch(state.client.query("", root_for("any")))
 
@@ -250,7 +250,7 @@ def _when_attempt(state: _World) -> None:
 def _then_empty(state: _World, nxt: int) -> None:
     book = state.ok()
     assert len(book.pages) == 0
-    assert book.next_sequence == nxt
+    assert book.next_sequence.sequence == nxt
 
 
 @then(parsers.parse("I receive {n:d} events"))
@@ -265,7 +265,7 @@ def _then_order(state: _World, lo: int, hi: int) -> None:
 
 @then(parsers.parse('the first event has type "{name}"'))
 def _then_first_type(state: _World, name: str) -> None:
-    assert short_type(state.ok().pages[0].payload) == name
+    assert short_type(state.ok().pages[0].event) == name
 
 
 @then(parsers.parse('the first event has payload "{data}"'))
@@ -320,15 +320,15 @@ def _then_correlated(state: _World) -> None:
 def _then_snapshot(state: _World, seq: int) -> None:
     book = state.ok()
     assert book.HasField("snapshot")
-    assert book.snapshot.sequence == seq
+    assert book.snapshot.sequence.sequence == seq
 
 
-@then("the query is refused because a domain is required")
-def _then_domain_required(state: _World) -> None:
+@then("the query is refused because an aggregate is required")
+def _then_aggregate_required(state: _World) -> None:
     err = state.err()
     assert err.is_invalid_argument(), f"expected INVALID_ARGUMENT, got {err!r}"
     assert isinstance(err, GRPCError)
-    assert "domain" in err.grpc_details, err.grpc_details
+    assert "aggregate" in err.grpc_details, err.grpc_details
 
 
 @then("the query fails because the backend is unreachable")
