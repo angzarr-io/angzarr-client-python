@@ -20,14 +20,17 @@ from pytest_bdd import given, parsers, scenarios, then, when
 from angzarr_client._pb import (
     CommandBook,
     CommandResult,
-    ConflictResolution,
     EventBook,
+    Sequence,
 )
 from angzarr_client.builder import CommandBuilder
 from angzarr_client.client import CommandHandlerClient
 from angzarr_client.error_codes import codes
 from angzarr_client.errors import ClientError
 from angzarr_client.helpers import full_type_url
+from angzarr_client.proto.io.angzarr.transport.distributed.v1 import (
+    command_handler_pb2 as coordinator_pb2,
+)
 from tests.fixtures import CreateOrder
 
 from ._fakes import RecordingStub, correlation_for
@@ -90,7 +93,11 @@ def _apply(client: CommandHandlerClient, r: _Recipe) -> CommandBuilder:
 
 
 def _canned_response() -> CommandResult:
-    return CommandResult(events=EventBook(next_sequence=42))
+    return CommandResult(
+        accepted=coordinator_pb2.Accepted(
+            events=EventBook(next_sequence=Sequence(sequence=42))
+        )
+    )
 
 
 @dataclass
@@ -149,7 +156,7 @@ def _given_client_impl(state: _World) -> None:
     state.client = CommandHandlerClient.from_stub(RecordingStub())
 
 
-@given(parsers.parse('a builder configured for domain "{domain}"'))
+@given(parsers.parse('a builder configured for aggregate "{domain}"'))
 def _given_builder_configured(state: _World, domain: str) -> None:
     state.recipe.domain = domain
 
@@ -159,19 +166,19 @@ def _given_builder_configured(state: _World, domain: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-@when(parsers.parse('I build a command for domain "{domain}" root "{root}"'))
+@when(parsers.parse('I build a command for aggregate "{domain}" root "{root}"'))
 def _when_build_domain_root(state: _World, domain: str, root: str) -> None:
     state.recipe.domain = domain
     state.recipe.root = _root_for(root)
 
 
-@when(parsers.parse('I build a command for domain "{domain}"'))
+@when(parsers.parse('I build a command for aggregate "{domain}"'))
 def _when_build_domain(state: _World, domain: str) -> None:
     state.recipe.domain = domain
     state.recipe.root = uuid.uuid4()
 
 
-@when(parsers.parse('I build a command for new aggregate in domain "{domain}"'))
+@when(parsers.parse('I build a command for a new root in aggregate "{domain}"'))
 def _when_build_new_aggregate(state: _World, domain: str) -> None:
     state.recipe.domain = domain
     state.recipe.root = None
@@ -194,7 +201,7 @@ def _when_set_sequence(state: _World, seq: int) -> None:
     state.recipe.expected_sequence = seq
 
 
-@when(parsers.parse('I build one command for domain "{domain}"'))
+@when(parsers.parse('I build one command for aggregate "{domain}"'))
 def _when_build_one(state: _World, domain: str) -> None:
     state.client = state.client or CommandHandlerClient.from_stub(state.stub)
     state.recipe = _Recipe(
@@ -231,7 +238,7 @@ def _when_not_set_payload(state: _World) -> None:
     state.build()
 
 
-@when(parsers.parse('I build and execute a command for domain "{domain}"'))
+@when(parsers.parse('I build and execute a command for aggregate "{domain}"'))
 def _when_build_and_execute(state: _World, domain: str) -> None:
     assert state.client is not None
     state.recipe = _Recipe(
@@ -292,7 +299,7 @@ def _when_call_command_new(state: _World, domain: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-@then(parsers.parse('the built command should have domain "{expected}"'))
+@then(parsers.parse('the built command should have aggregate "{expected}"'))
 def _then_domain(state: _World, expected: str) -> None:
     assert state.book().cover.aggregate == expected
 
@@ -318,15 +325,15 @@ def _then_auto_root_is_valid_uuid(state: _World) -> None:
 
 @then(parsers.parse("the built command should have expected sequence {seq:d}"))
 def _then_sequence(state: _World, seq: int) -> None:
-    handling = state.book().handling
+    handling = state.book().page.client.handling
     assert handling.HasField("expected_sequence"), "no expected sequence was sent"
-    assert handling.expected_sequence == seq
+    assert handling.expected_sequence.sequence == seq
 
 
 @then("the built command should have no expected sequence")
 def _then_no_sequence(state: _World) -> None:
-    # The coordinator stamps the head it decides against: nothing is sent.
-    assert not state.book().handling.HasField("expected_sequence")
+    # The client states none: the command is decided on the current state.
+    assert not state.book().page.client.handling.HasField("expected_sequence")
 
 
 @when("I build a command using fluent chaining:")
@@ -349,41 +356,13 @@ def _then_chained_values(state: _World) -> None:
     assert book.cover.aggregate == r.domain
     assert bytes(book.cover.root.value) == r.root.bytes
     assert bytes(book.page.correlation_id.value) == correlation_for("trace-456").bytes
-    assert book.handling.expected_sequence == 3
-    assert book.page.command.payload.type_url == r.command[0]
-
-
-@when("I build a command without specifying a conflict resolution")
-def _when_build_no_resolution(state: _World) -> None:
-    state.client = state.client or CommandHandlerClient.from_stub(state.stub)
-    state.recipe = _Recipe(
-        domain="orders",
-        root=uuid.uuid4(),
-        command=(full_type_url(CreateOrder), _create_order()),
-    )
-    state.build()
-
-
-@when(parsers.parse("I build a command with conflict resolution {name}"))
-def _when_build_with_resolution(state: _World, name: str) -> None:
-    _when_build_no_resolution(state)
-    state.built = (
-        _apply(state.client, state.recipe)
-        .with_conflict_resolution(
-            ConflictResolution.Value(f"CONFLICT_RESOLUTION_{name}")
-        )
-        .build()
-    )
-
-
-@then(parsers.parse("the command's handling should have conflict resolution {name}"))
-def _then_resolution(state: _World, name: str) -> None:
-    assert state.book().handling.conflict_resolution == ConflictResolution.Value(name)
+    assert book.page.client.handling.expected_sequence.sequence == 3
+    assert book.page.payload.type_url == r.command[0]
 
 
 @then(parsers.parse('the built command should have type URL containing "{needle}"'))
 def _then_type_url_contains(state: _World, needle: str) -> None:
-    type_url = state.book().page.command.payload.type_url
+    type_url = state.book().page.payload.type_url
     assert needle in type_url, f"type_url: {type_url}"
     assert type_url.startswith("/"), f"type_url: {type_url}"
 
@@ -440,7 +419,7 @@ def _then_built_and_executed(state: _World) -> None:
     assert state.executed == _canned_response()
     calls = [c for c in state.stub.calls if c[0] == "Handle"]
     assert len(calls) == 1
-    assert calls[0][1].page.command.payload.type_url == full_type_url(CreateOrder)
+    assert calls[0][1].page.payload.type_url == full_type_url(CreateOrder)
 
 
 @then("each command should have its own root")
@@ -458,7 +437,7 @@ def _then_no_cross_contamination(state: _World) -> None:
     assert a.cover.root != b.cover.root, "each build keeps its own root"
 
 
-@then("I should receive a CommandBuilder for that domain and root")
+@then("I should receive a CommandBuilder for that aggregate and root")
 def _then_receive_builder(state: _World) -> None:
     book = state.book()
     assert book.cover.aggregate == state.recipe.domain
@@ -466,7 +445,7 @@ def _then_receive_builder(state: _World) -> None:
     assert _root_bytes(book) == state.shortcut_root.bytes
 
 
-@then("I should receive a CommandBuilder for that domain and an auto-generated root")
+@then("I should receive a CommandBuilder for that aggregate and an auto-generated root")
 def _then_receive_builder_for_domain_and_root(state: _World) -> None:
     book = state.book()
     assert book.cover.aggregate == state.recipe.domain
