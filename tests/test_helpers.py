@@ -6,7 +6,7 @@ from uuid import UUID as PyUUID
 import pytest
 from google.protobuf.any_pb2 import Any as ProtoAny
 
-from angzarr_client._pb import EventPage
+from angzarr_client._pb import EventPage, Sequence
 from angzarr_client.errors import InvalidTimestampError
 from angzarr_client.helpers import (
     CORRELATION_ID_HEADER,
@@ -110,8 +110,8 @@ class TestEventsFromResponse:
         from angzarr_client._pb import CommandResult
 
         resp = CommandResult()
-        resp.events.pages.add().sequence = 1
-        resp.events.pages.add().sequence = 2
+        resp.accepted.events.pages.add().sequence.sequence = 1
+        resp.accepted.events.pages.add().sequence.sequence = 2
         result = events_from_response(resp)
         assert len(result) == 2
 
@@ -253,16 +253,16 @@ class TestDecodeEvent:
         """Returns None when event field not set."""
         from angzarr_client._pb import Cover
 
-        page = EventPage(sequence=1)
+        page = EventPage(sequence=Sequence(sequence=1))
         assert decode_event(page, "Cover", Cover) is None
 
     def test_returns_none_for_type_mismatch(self) -> None:
         """Returns None when type URL doesn't match."""
         from angzarr_client._pb import Cover
 
-        page = EventPage(sequence=1)
-        page.payload.type_url = "type.googleapis.com/some.OtherType"
-        page.payload.value = b""
+        page = EventPage(sequence=Sequence(sequence=1))
+        page.event.type_url = "type.googleapis.com/some.OtherType"
+        page.event.value = b""
         assert decode_event(page, "Cover", Cover) is None
 
     def test_returns_decoded_message(self) -> None:
@@ -271,13 +271,13 @@ class TestDecodeEvent:
 
         # Create a cover and pack it
         cover = Cover(aggregate="test", edition="abc")
-        page = EventPage(sequence=1)
-        page.payload.Pack(cover)
+        page = EventPage(sequence=Sequence(sequence=1))
+        page.event.Pack(cover)
 
         # Use full type name for exact matching
         result = decode_event(page, "io.angzarr.v1.Cover", Cover)
         assert result is not None
-        assert result.domain == "test"
+        assert result.aggregate == "test"
         assert result.edition == "abc"
 
     def test_returns_none_when_msg_class_does_not_match_the_name(self) -> None:
@@ -285,8 +285,8 @@ class TestDecodeEvent:
         refuses, and that is a mismatch: None, never an empty message."""
         from angzarr_client._pb import Cover, EventBook
 
-        page = EventPage(sequence=1)
-        page.payload.Pack(Cover(aggregate="test"))
+        page = EventPage(sequence=Sequence(sequence=1))
+        page.event.Pack(Cover(aggregate="test"))
         assert decode_event(page, "io.angzarr.v1.Cover", EventBook) is None
 
     def test_raises_decode_error_for_undecodable_payload(self) -> None:
@@ -296,9 +296,9 @@ class TestDecodeEvent:
 
         from angzarr_client._pb import Cover
 
-        page = EventPage(sequence=1)
-        page.payload.type_url = "type.googleapis.com/io.angzarr.v1.Cover"
-        page.payload.value = b"\xff\xff\xff\xff"
+        page = EventPage(sequence=Sequence(sequence=1))
+        page.event.type_url = "type.googleapis.com/io.angzarr.v1.Cover"
+        page.event.value = b"\xff\xff\xff\xff"
         with pytest.raises(DecodeError):
             decode_event(page, "io.angzarr.v1.Cover", Cover)
 
@@ -321,11 +321,12 @@ class TestConstructionHelpers:
         assert cover.edition == "branch-a"
 
     def test_new_command_page(self) -> None:
-        """new_command_page carries the command in the Command arm."""
+        """new_command_page carries the command as its payload, sent from a
+        client (its provenance's client arm)."""
         any_msg = ProtoAny(type_url="test/Cmd", value=b"data")
         page = new_command_page(any_msg)
-        assert page.WhichOneof("body") == "command"
-        assert page.command.payload == any_msg
+        assert page.payload == any_msg
+        assert page.WhichOneof("provenance") == "client"
 
     def test_new_command_book(self) -> None:
         """new_command_book addresses its single page to the cover."""
@@ -335,24 +336,24 @@ class TestConstructionHelpers:
 
         book = new_command_book(cover, new_command_page(any_msg))
         assert book.cover.aggregate == "orders"
-        assert book.page.command.payload == any_msg
+        assert book.page.payload == any_msg
 
     def test_range_selection_lower_only(self) -> None:
         """range_selection with lower bound only."""
         r = range_selection(5)
-        assert r.lower == 5
-        assert r.upper == 0  # Default
+        assert r.lower.sequence == 5
+        assert r.upper.sequence == 0  # Default
 
     def test_range_selection_with_upper(self) -> None:
         """range_selection with both bounds."""
         r = range_selection(5, 10)
-        assert r.lower == 5
-        assert r.upper == 10
+        assert r.lower.sequence == 5
+        assert r.upper.sequence == 10
 
     def test_temporal_by_sequence(self) -> None:
         """temporal_by_sequence creates as-of query."""
         tq = temporal_by_sequence(42)
-        assert tq.as_of_sequence == 42
+        assert tq.as_of_sequence.sequence == 42
 
     def test_temporal_by_time(self) -> None:
         """temporal_by_time creates time-based query."""
@@ -435,7 +436,7 @@ class TestAdditionalHelpers:
         any_proto = Any()
         any_proto.Pack(Cover(aggregate="x"))
         msg = try_unpack(any_proto, Cover)
-        assert msg is not None and msg.domain == "x"
+        assert msg is not None and msg.aggregate == "x"
 
     def test_try_unpack_returns_none_for_mismatch(self) -> None:
         from google.protobuf.any_pb2 import Any
@@ -497,7 +498,7 @@ class TestAdditionalHelpers:
         any_proto = Any()
         any_proto.Pack(Cover(aggregate="xyz"))
         msg = unpack(any_proto, Cover)
-        assert msg.domain == "xyz"
+        assert msg.aggregate == "xyz"
 
     def test_full_type_name(self) -> None:
         from angzarr_client._pb import Cover
@@ -521,14 +522,14 @@ class TestAdditionalHelpers:
         from angzarr_client._pb import Cover, EventPage
         from angzarr_client.helpers import decode_event
 
-        page = EventPage(sequence=1)
-        page.payload.Pack(Cover(aggregate="x"))
+        page = EventPage(sequence=Sequence(sequence=1))
+        page.event.Pack(Cover(aggregate="x"))
 
         def boom(self, _msg):
             raise RuntimeError("decoding failed")
 
         # Whatever Unpack raises reaches the caller: nothing is swallowed.
-        monkeypatch.setattr(type(page.payload), "Unpack", boom)
+        monkeypatch.setattr(type(page.event), "Unpack", boom)
         with pytest.raises(RuntimeError, match="decoding failed"):
             decode_event(page, "io.angzarr.v1.Cover", Cover)
 

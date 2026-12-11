@@ -34,9 +34,11 @@ class TestClientError:
         assert err.message == "domain \"a:b\" must not contain ':'"
 
     def test_a_framework_keys_message_is_the_specs(self) -> None:
-        err = ClientError("HOST_REASON_HANDSHAKE_MALFORMED", details={"line": "x"})
+        err = ClientError(
+            "ANGZARR_REASON_UNKNOWN_COMMAND_TYPE", details={"type_url": "x"}
+        )
         assert err.message == (
-            'malformed handshake "x": expected angzarr-handshake v1 unix:<absolute path>'
+            "no handler takes the command type x, after upcasting: a bug in the sender"
         )
 
     def test_with_cause(self) -> None:

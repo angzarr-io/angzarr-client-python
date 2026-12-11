@@ -88,7 +88,7 @@ class TestQueryClient:
         channel = self._mock_channel()
         client = QueryClient(channel)
         expected_book = EventBook()
-        expected_book.next_sequence = 42
+        expected_book.next_sequence.sequence = 42
         client._stub.GetEventBook = Mock(return_value=expected_book)
 
         query = Query()
@@ -97,7 +97,7 @@ class TestQueryClient:
         client._stub.GetEventBook.assert_called_once_with(
             query, timeout=None, metadata=[]
         )
-        assert result.next_sequence == 42
+        assert result.next_sequence.sequence == 42
 
     def test_get_event_book_raises_grpc_error(self) -> None:
         """get_event_book raises GRPCError on RpcError."""
@@ -116,17 +116,17 @@ class TestQueryClient:
         channel = self._mock_channel()
         client = QueryClient(channel)
         book1 = EventBook()
-        book1.next_sequence = 1
+        book1.next_sequence.sequence = 1
         book2 = EventBook()
-        book2.next_sequence = 2
+        book2.next_sequence.sequence = 2
         client._stub.GetEvents = Mock(return_value=[book1, book2])
 
         query = Query()
         result = client.get_events(query)
 
         assert len(result) == 2
-        assert result[0].next_sequence == 1
-        assert result[1].next_sequence == 2
+        assert result[0].next_sequence.sequence == 1
+        assert result[1].next_sequence.sequence == 2
 
     def test_get_events_raises_grpc_error(self) -> None:
         """get_events raises GRPCError on RpcError."""
@@ -244,13 +244,13 @@ class TestDomainClient:
         channel = self._mock_channel()
         client = DomainClient(channel)
         expected_resp = CommandResult()
-        expected_resp.events.next_sequence = 10
+        expected_resp.accepted.events.next_sequence.sequence = 10
         client.command_handler._stub.Handle = Mock(return_value=expected_resp)
 
         cmd = CommandBook()
         result = client.execute(cmd)
 
-        assert result.events.next_sequence == 10
+        assert result.accepted.events.next_sequence.sequence == 10
 
     def test_close_closes_channel(self) -> None:
         """close closes the underlying channel."""

@@ -42,10 +42,12 @@ class TestCommandBuilder:
 
         assert book.cover.aggregate == "orders"
         assert proto_to_uuid(book.cover.root) == root
-        assert book.page.WhichOneof("body") == "command"
-        assert book.page.command.payload.type_url == "/test.CreateOrder"
-        # No Handling: the coordinator stamps the expected sequence.
-        assert not book.HasField("handling")
+        assert book.page.payload.type_url == "/test.CreateOrder"
+        # A client's command: its provenance is the client arm, with no
+        # Handling unless the sender states an expected sequence (the
+        # command is then decided on the current state).
+        assert book.page.WhichOneof("provenance") == "client"
+        assert not book.page.client.HasField("handling")
         # No correlation ID unless the sender sets one: the coordinator
         # assigns it.
         assert not book.page.HasField("correlation_id")
@@ -158,14 +160,14 @@ class TestCommandBuilder:
             .build()
         )
 
-        assert book.page.command.payload.type_url == "/google.protobuf.StringValue"
-        assert book.page.command.payload.value == payload
+        assert book.page.payload.type_url == "/google.protobuf.StringValue"
+        assert book.page.payload.value == payload
 
     def test_execute_sends_the_built_book_through_handle(self) -> None:
         """Execute builds and calls client.handle (DECISION)."""
         client = self._mock_aggregate_client()
         expected_response = CommandResult()
-        expected_response.events.next_sequence = 5
+        expected_response.accepted.events.next_sequence.sequence = 5
         client.handle.return_value = expected_response
 
         response = (
@@ -178,7 +180,7 @@ class TestCommandBuilder:
         client.handle.assert_called_once()
         (sent,) = client.handle.call_args.args
         assert proto_to_uuid(sent.page.correlation_id) == CORR
-        assert response.events.next_sequence == 5
+        assert response.accepted.events.next_sequence.sequence == 5
 
     def test_fluent_chaining(self) -> None:
         """Methods return self for chaining."""
@@ -202,7 +204,7 @@ class TestQueryBuilder:
         """Create a mock QueryClient."""
         client = Mock()
         book = EventBook()
-        book.next_sequence = 10
+        book.next_sequence.sequence = 10
         client.get_event_book = Mock(return_value=book)
         client.get_events = Mock(return_value=[book])
         return client
@@ -265,7 +267,7 @@ class TestQueryBuilder:
         builder.range(5)
         query = builder.build()
 
-        assert query.range.lower == 5
+        assert query.range.lower.sequence == 5
 
     def test_range_to(self) -> None:
         """Build query with both range bounds."""
@@ -275,8 +277,8 @@ class TestQueryBuilder:
         builder.range_to(5, 10)
         query = builder.build()
 
-        assert query.range.lower == 5
-        assert query.range.upper == 10
+        assert query.range.lower.sequence == 5
+        assert query.range.upper.sequence == 10
 
     def test_as_of_sequence(self) -> None:
         """Build temporal query by sequence."""
@@ -286,7 +288,7 @@ class TestQueryBuilder:
         builder.as_of_sequence(42)
         query = builder.build()
 
-        assert query.temporal.as_of_sequence == 42
+        assert query.temporal.as_of_sequence.sequence == 42
 
     def test_as_of_time_valid(self) -> None:
         """Build temporal query by time."""
@@ -322,51 +324,51 @@ class TestQueryBuilder:
         # build() must NOT raise the stale parse error.
         builder.as_of_sequence(5)
         query = builder.build()
-        assert query.temporal.as_of_sequence == 5
+        assert query.temporal.as_of_sequence.sequence == 5
 
     def test_get_event_book(self) -> None:
         """get_event_book executes query."""
         client = self._mock_query_client()
         expected_book = EventBook()
-        expected_book.next_sequence = 42
+        expected_book.next_sequence.sequence = 42
         client.get_event_book.return_value = expected_book
 
         builder = QueryBuilder(client, "orders")
         result = builder.get_event_book()
 
         client.get_event_book.assert_called_once()
-        assert result.next_sequence == 42
+        assert result.next_sequence.sequence == 42
 
     def test_get_events(self) -> None:
         """get_events returns list of books."""
         client = self._mock_query_client()
         book1 = EventBook()
-        book1.next_sequence = 5
+        book1.next_sequence.sequence = 5
         book2 = EventBook()
-        book2.next_sequence = 10
+        book2.next_sequence.sequence = 10
         client.get_events.return_value = [book1, book2]
 
         builder = QueryBuilder(client, "orders")
         result = builder.get_events()
 
         assert len(result) == 2
-        assert result[0].next_sequence == 5
-        assert result[1].next_sequence == 10
+        assert result[0].next_sequence.sequence == 5
+        assert result[1].next_sequence.sequence == 10
 
     def test_get_pages(self) -> None:
         """get_pages extracts pages from book."""
         client = self._mock_query_client()
         book = EventBook()
-        book.pages.add().sequence = 1
-        book.pages.add().sequence = 2
+        book.pages.add().sequence.sequence = 1
+        book.pages.add().sequence.sequence = 2
         client.get_event_book.return_value = book
 
         builder = QueryBuilder(client, "orders")
         result = builder.get_pages()
 
         assert len(result) == 2
-        assert result[0].sequence == 1
-        assert result[1].sequence == 2
+        assert result[0].sequence.sequence == 1
+        assert result[1].sequence.sequence == 2
 
     def test_fluent_chaining(self) -> None:
         """Methods return self for chaining."""
