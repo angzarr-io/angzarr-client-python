@@ -1,25 +1,25 @@
 """Concurrent dispatch: parallel dispatches from several threads against
-one router stay isolated. The router keeps no state between deliveries, so
-the state a handler sees reflects only its own delivery's history, never
-another thread's."""
+one router stay isolated.
+
+Why it exists: the host runs dispatch on a worker pool, and the router keeps
+no state between deliveries. So the state a handler sees must reflect only
+its own delivery's history, never another thread's.
+"""
 
 from concurrent.futures import ThreadPoolExecutor
 
-from angzarr_client.proto.io.angzarr.v1 import types_pb2
-from angzarr_client.router import AggregateDispatch, Rebuilder, Router, pack
+from angzarr_client.router import AggregateDispatch, Emit, Rebuilder, Router
 
-from . import builders
+from . import contract as fx
 from .gen import counter_pb2
 
 _THREADS = 8
 _ITERATIONS = 50
 
 
-def _echo_count(_cmd, state, _cctx):
+def _echo_count(_cmd, state, _ctx):
     """Answer one event carrying the count the handler saw."""
-    book = types_pb2.EventBook()
-    book.pages.add().payload.CopyFrom(pack(state))
-    return book
+    return Emit.of(counter_pb2.CounterState(count=state.count))
 
 
 def _count_increases(state, _event):
@@ -30,29 +30,26 @@ def test_concurrent_dispatches_isolate_state():
     router = Router()
     router.register_aggregate(
         AggregateDispatch(
-            "Counter",
+            "counter",
             "counter",
             Rebuilder(factory=counter_pb2.CounterState).apply(
-                builders.FQ_INCREASED, _count_increases
+                fx.fq(counter_pb2.Increased), _count_increases
             ),
-        ).on_command(builders.FQ_INCREASE_BY, _echo_count)
+        ).on_command(fx.fq(counter_pb2.IncreaseBy), _echo_count)
     )
 
     def counts_seen(prior_n: int) -> list[int]:
         """The count the handler saw on each of this thread's dispatches,
         every one over a history of ``prior_n`` increases."""
-        prior = builders.prior_increases(prior_n)
+        prior = fx.prior_history(prior_n)
         seen = []
         for _ in range(_ITERATIONS):
-            cmd = builders.increase_command(1)
+            request = fx.increase_command(1)
             if prior is not None:
-                cmd.events.CopyFrom(prior)
-            resp = router.dispatch(cmd)
-            seen.append(
-                counter_pb2.CounterState.FromString(
-                    resp.events.pages[0].payload.value
-                ).count
-            )
+                request.history.CopyFrom(prior)
+            answer = router.dispatch_handle(request)
+            event = answer.accepted.events[0]
+            seen.append(counter_pb2.CounterState.FromString(event.value).count)
         return seen
 
     try:

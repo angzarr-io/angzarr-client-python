@@ -1,276 +1,136 @@
 """``describe``: a hand-written component's ComponentDescriptor, built from
-its dispatch table, so a component written without angzarr-cli needs no
-generated hex. What it builds is what the coordinator accepts (the rules of
-angzarr-embedded-host's ``descriptor::validate``, decision 14.42) and what
-angzarr-cli generates for the same component (angzarr-codegen's
-``descriptor.rs``)."""
+its dispatch table, so a component written without the code generator
+needs no generated descriptor.
+
+Why it exists: the coordinator pulls this descriptor and judges every
+output, refusal and conflict mode against it (decision 14.42). A field
+describe() drops or invents is a component the coordinator misjudges. Each
+kind's arm, the options read from each message (conflict, refuses, emits,
+``(root)``, commutes_with) and the defaults are pinned here. describe()
+checks nothing: the coordinator does.
+"""
 
 from __future__ import annotations
 
 import pytest
 from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 
-from angzarr_client import ConfigurationError, describe
-from angzarr_client.descriptor import _refusal
+from angzarr_client import ProcessManagerDeclares, describe
 from angzarr_client.proto.io.angzarr.v1 import options_pb2, types_pb2
-from angzarr_client.router import ProjectorDispatch, Rebuilder
+from angzarr_client.router import (
+    AggregateDispatch,
+    PolicyDispatch,
+    ProcessManagerDispatch,
+    ProjectorDispatch,
+    Rebuilder,
+)
 
-from .contract import counter_aggregate, counter_projector, fulfillment, order_policy
+from . import contract as fx
 from .gen import counter_pb2, order_pb2
 
 VERSION = "1.4.2+build.7"
-STRICT = types_pb2.CONFLICT_RESOLUTION_STRICT
-COMMUTATIVE = types_pb2.CONFLICT_RESOLUTION_COMMUTATIVE
-AGGREGATE_HANDLES = types_pb2.CONFLICT_RESOLUTION_AGGREGATE_HANDLES
-
-
-def _state(type_url: str, *resolutions: int) -> types_pb2.StateDescriptor:
-    state = types_pb2.StateDescriptor(type_url=type_url)
-    state.options.conflict_resolutions.extend(resolutions)
-    return state
 
 
 # --- each kind -----------------------------------------------------------------
 
 
-def test_an_aggregate_is_described_by_its_name_kind_version_and_state():
-    assert describe(counter_aggregate([]), rules_version=VERSION) == (
-        types_pb2.ComponentDescriptor(
-            name="CounterAggregate",
-            kind=types_pb2.COMPONENT_KIND_AGGREGATE,
-            rules_version=VERSION,
-            state=_state("/test.counter.CounterState", STRICT, AGGREGATE_HANDLES),
-        )
-    )
-
-
-def test_a_process_manager_lists_its_starting_types_by_full_name():
-    described = describe(
-        fulfillment("", False, []),
-        rules_version=VERSION,
-        starting_types=[order_pb2.StartFulfillment, "orders.v1.ShipOrder"],
-    )
+def test_an_aggregate_lists_its_commands_with_their_options_and_every_event():
+    described = describe(fx.counter_aggregate([]), rules_version=VERSION)
     assert described == types_pb2.ComponentDescriptor(
-        name="Fulfillment",
-        kind=types_pb2.COMPONENT_KIND_PROCESS_MANAGER,
+        name="counter",
         rules_version=VERSION,
-        state=_state("/orders.v1.FulfillmentState", STRICT, AGGREGATE_HANDLES),
-        starting_types=["orders.v1.StartFulfillment", "orders.v1.ShipOrder"],
-    )
-
-
-def test_a_starting_type_given_as_a_type_url_is_listed_by_its_name():
-    described = describe(
-        fulfillment("", False, []),
-        rules_version=VERSION,
-        starting_types=["type.googleapis.com/orders.v1.StartFulfillment"],
-    )
-    assert list(described.starting_types) == ["orders.v1.StartFulfillment"]
-
-
-def test_a_type_url_with_a_path_is_cut_to_the_name_after_its_last_slash():
-    described = describe(
-        fulfillment("", False, []),
-        rules_version=VERSION,
-        starting_types=["example.com/types/v1/orders.v1.StartFulfillment"],
-    )
-    assert list(described.starting_types) == ["orders.v1.StartFulfillment"]
-
-
-def test_a_policy_has_its_one_input_and_its_output_domain_and_no_state():
-    assert describe(order_policy("inventory", []), rules_version=VERSION) == (
-        types_pb2.ComponentDescriptor(
-            name="OrderPolicy",
-            kind=types_pb2.COMPONENT_KIND_POLICY,
-            rules_version=VERSION,
-            inputs=[types_pb2.Target(domain="order")],
-            output_domain="inventory",
-        )
-    )
-
-
-def test_a_projector_has_an_input_per_source_domain_and_no_state():
-    projector = counter_projector([], "counter", "ledger", "order")
-    assert describe(projector, rules_version=VERSION) == (
-        types_pb2.ComponentDescriptor(
-            name="CounterProjector",
-            kind=types_pb2.COMPONENT_KIND_PROJECTOR,
-            rules_version=VERSION,
-            inputs=[
-                types_pb2.Target(domain="counter"),
-                types_pb2.Target(domain="ledger"),
-                types_pb2.Target(domain="order"),
+        aggregate=types_pb2.AggregateDescriptor(
+            aggregate="counter",
+            state=types_pb2.StateDescriptor(type_name="test.counter.CounterState"),
+            commands=[
+                types_pb2.CommandDescriptor(type_name="test.counter.FailHard"),
+                types_pb2.CommandDescriptor(
+                    type_name="test.counter.IncreaseBy",
+                    refuses=["test.counter.ValueNotPositive"],
+                    emits=["test.counter.Increased"],
+                ),
             ],
-        )
+            events=[types_pb2.EventDescriptor(type_name="test.counter.Increased")],
+        ),
     )
 
 
-def test_a_projector_naming_no_input_domain_is_not_described():
-    # Decision 14.55: there is no wildcard domain (14.53), so a projector
-    # naming no domain it reads is refused, under the host's key.
-    projector = ProjectorDispatch("All", counter_pb2.CounterProjectorState)
-    with pytest.raises(ConfigurationError) as info:
-        describe(projector, rules_version=VERSION)
-    assert info.value.code == "HOST_REASON_PROJECTOR_NO_INPUT_DOMAIN"
-    assert str(info.value) == "HOST_REASON_PROJECTOR_NO_INPUT_DOMAIN component=All"
-    assert info.value.message == 'projector "All" names no domain it reads: name one'
-    assert info.value.details == {"component": "All"}
-
-
-def test_the_coordinators_refusals_come_before_the_projectors_input():
-    projector = ProjectorDispatch("All", counter_pb2.CounterProjectorState)
-    with pytest.raises(ConfigurationError) as info:
-        describe(projector)
-    assert info.value.code == "COORDINATOR_REASON_MISSING_RULES_VERSION"
-
-
-# --- the rules version ---------------------------------------------------------
-
-
-def test_the_rules_version_defaults_to_the_tables_own():
-    table = counter_aggregate([]).with_rules_version("9.9.9")
-    assert describe(table).rules_version == "9.9.9"
-
-
-def test_without_a_rules_version_nothing_is_described():
-    with pytest.raises(ConfigurationError) as info:
-        describe(counter_aggregate([]))
-    assert info.value.code == "COORDINATOR_REASON_MISSING_RULES_VERSION"
-    assert str(info.value) == (
-        "COORDINATOR_REASON_MISSING_RULES_VERSION component=CounterAggregate"
-    )
-    assert info.value.details == {"component": "CounterAggregate"}
-
-
-# --- the state -----------------------------------------------------------------
-
-
-def test_the_state_type_may_be_named_by_class_or_by_full_name():
-    by_class = describe(
-        counter_aggregate([]), rules_version=VERSION, state_type=order_pb2.OrderState
-    )
-    by_name = describe(
-        counter_aggregate([]), rules_version=VERSION, state_type="orders.v1.OrderState"
-    )
-    assert by_class.state.type_url == by_name.state.type_url == "/orders.v1.OrderState"
-
-
-def test_resolutions_given_are_added_to_the_base_deduplicated_in_enum_order():
-    described = describe(
-        counter_aggregate([]),
-        rules_version=VERSION,
-        resolutions=[STRICT, COMMUTATIVE, COMMUTATIVE],
-    )
-    assert list(described.state.options.conflict_resolutions) == [
-        COMMUTATIVE,
-        STRICT,
-        AGGREGATE_HANDLES,
+def test_an_aggregates_facts_are_listed_and_their_emits_are_events():
+    # The ledger records the fact Increased: a fact with no (fact) option
+    # is described by name alone, and every event appears once.
+    described = describe(fx.ledger_aggregate([], []), rules_version=VERSION)
+    assert [f.type_name for f in described.aggregate.facts] == [
+        "test.counter.Increased"
+    ]
+    assert [e.type_name for e in described.aggregate.events] == [
+        "test.counter.Increased"
     ]
 
 
-def test_unspecified_is_not_a_resolution():
-    with pytest.raises(ConfigurationError) as info:
-        describe(
-            counter_aggregate([]),
+def test_a_process_manager_takes_what_its_table_does_not_hold():
+    described = describe(
+        fx.fulfillment_pm("", sends=True),
+        rules_version=VERSION,
+        declares=ProcessManagerDeclares(
+            input_aggregates=["order"],
+            starting_types=[
+                order_pb2.OrderPlaced,
+                "type.googleapis.com/orders.v1.ItemAdded",
+                "example.com/types/v1/orders.v1.ItemDelivered",
+            ],
+            sends=[order_pb2.ReserveStock],
+        ),
+    )
+    assert described == types_pb2.ComponentDescriptor(
+        name="fulfillment",
+        rules_version=VERSION,
+        process_manager=types_pb2.ProcessManagerDescriptor(
+            aggregate="fulfillment",
+            state=types_pb2.StateDescriptor(type_name="orders.v1.FulfillmentState"),
+            input_aggregates=["order"],
+            # A type URL is cut to the name after its last slash.
+            starting_types=[
+                "orders.v1.OrderPlaced",
+                "orders.v1.ItemAdded",
+                "orders.v1.ItemDelivered",
+            ],
+            sends=["orders.v1.ReserveStock"],
+            events=["orders.v1.FulfillmentStarted"],
+        ),
+    )
+
+
+def test_a_policy_has_its_sources_its_one_destination_and_what_it_sends():
+    policy = (
+        PolicyDispatch("order-fulfillment", "inventory")
+        .on_event("order", "orders.v1.OrderPlaced", lambda _e, _c: [])
+        .on_event("order", "orders.v1.ItemAdded", lambda _e, _c: [])
+        .on_event("payment", "orders.v1.PriceMoved", lambda _e, _c: [])
+        .sending("orders.v1.ReserveStock", "orders.v1.StockHoldRequested")
+    )
+    assert describe(policy, rules_version=VERSION) == types_pb2.ComponentDescriptor(
+        name="order-fulfillment",
+        rules_version=VERSION,
+        policy=types_pb2.PolicyDescriptor(
+            # Each source once, in the order first named.
+            input_aggregates=["order", "payment"],
+            output_aggregate="inventory",
+            sends=["orders.v1.ReserveStock", "orders.v1.StockHoldRequested"],
+        ),
+    )
+
+
+def test_a_projector_has_each_aggregate_it_reads():
+    projector = fx.counter_projector("counter", "ledger", "order")
+    assert describe(projector, rules_version=VERSION) == (
+        types_pb2.ComponentDescriptor(
+            name="counter-projector",
             rules_version=VERSION,
-            resolutions=[types_pb2.CONFLICT_RESOLUTION_UNSPECIFIED],
+            projector=types_pb2.ProjectorDescriptor(
+                input_aggregates=["counter", "ledger", "order"]
+            ),
         )
-    assert info.value.code == "DESCRIPTOR_RESOLUTION_UNSPECIFIED"
-    assert (
-        str(info.value)
-        == "DESCRIPTOR_RESOLUTION_UNSPECIFIED component=CounterAggregate"
     )
-    assert info.value.details == {"component": "CounterAggregate"}
-
-
-def _commutative_state():
-    """A state message whose proto declares ``(io.angzarr.v1.state)`` with
-    COMMUTATIVE, built at run time in the default pool."""
-    file = descriptor_pb2.FileDescriptorProto(
-        name="test/describe/commutative.proto",
-        package="test.describe",
-        syntax="proto3",
-        dependency=["io/angzarr/v1/options.proto"],
-    )
-    message = file.message_type.add(name="ListState")
-    message.options.Extensions[options_pb2.state].conflict_resolutions.append(
-        COMMUTATIVE
-    )
-    pool = descriptor_pool.Default()
-    try:
-        found = pool.FindMessageTypeByName("test.describe.ListState")
-    except KeyError:
-        found = pool.Add(file).message_types_by_name["ListState"]
-    return message_factory.GetMessageClass(found)
-
-
-def test_the_resolutions_default_to_the_state_messages_state_option():
-    state_class = _commutative_state()
-    table = counter_aggregate([])
-    table.rebuilder = Rebuilder(state_class)
-    described = describe(table, rules_version=VERSION)
-    assert described.state == _state(
-        "/test.describe.ListState", COMMUTATIVE, STRICT, AGGREGATE_HANDLES
-    )
-
-
-# --- what the coordinator refuses is never built -------------------------------
-
-
-def test_starting_types_on_another_kind_are_refused():
-    with pytest.raises(ConfigurationError) as info:
-        describe(
-            counter_aggregate([]),
-            rules_version=VERSION,
-            starting_types=["test.counter.IncreaseBy"],
-        )
-    assert info.value.code == "COORDINATOR_REASON_STARTING_TYPES_ON_NON_PM"
-    assert info.value.details == {
-        "component": "CounterAggregate",
-        "component_kind": "COMPONENT_KIND_AGGREGATE",
-    }
-
-
-@pytest.mark.parametrize(
-    "table",
-    [order_policy("inventory", []), counter_projector([])],
-    ids=["policy", "projector"],
-)
-def test_a_state_on_a_stateless_kind_is_refused(table):
-    with pytest.raises(ConfigurationError) as info:
-        describe(table, rules_version=VERSION, state_type=counter_pb2.CounterState)
-    assert info.value.code == "COORDINATOR_REASON_STATE_ON_STATELESS_KIND"
-
-
-@pytest.mark.parametrize(
-    "table",
-    [order_policy("inventory", []), counter_projector([])],
-    ids=["policy", "projector"],
-)
-def test_resolutions_on_a_stateless_kind_are_refused(table):
-    with pytest.raises(ConfigurationError) as info:
-        describe(table, rules_version=VERSION, resolutions=[COMMUTATIVE])
-    assert info.value.code == "COORDINATOR_REASON_STATE_ON_STATELESS_KIND"
-    assert info.value.details == {
-        "component": table.name,
-        "component_kind": types_pb2.ComponentKind.Name(table.kind),
-    }
-
-
-def test_a_policy_with_no_output_domain_is_refused():
-    with pytest.raises(ConfigurationError) as info:
-        describe(order_policy("", []), rules_version=VERSION)
-    assert info.value.code == "COORDINATOR_REASON_POLICY_NO_OUTPUT_DOMAIN"
-    assert info.value.details == {"component": "OrderPolicy"}
-
-
-def test_a_policy_with_no_input_domain_is_refused():
-    table = order_policy("inventory", [])
-    table.input_domain = ""
-    with pytest.raises(ConfigurationError) as info:
-        describe(table, rules_version=VERSION)
-    assert info.value.code == "COORDINATOR_REASON_POLICY_INPUT_COUNT"
-    assert info.value.details == {"component": "OrderPolicy", "input_count": "0"}
 
 
 def test_a_table_of_no_known_kind_is_not_described():
@@ -278,90 +138,133 @@ def test_a_table_of_no_known_kind_is_not_described():
         describe(object(), rules_version=VERSION)
 
 
-# --- the rules no describe() output can break, each as the coordinator keeps it
+# --- the defaults ---------------------------------------------------------------
 
 
-def test_no_state_on_a_stateful_kind_is_refused():
-    descriptor = types_pb2.ComponentDescriptor(
-        name="Fulfillment",
-        kind=types_pb2.COMPONENT_KIND_PROCESS_MANAGER,
-        rules_version=VERSION,
+def test_the_rules_version_defaults_to_the_tables_own():
+    table = fx.counter_aggregate([]).with_rules_version("9.9.9")
+    assert describe(table).rules_version == "9.9.9"
+    assert describe(table, rules_version=VERSION).rules_version == VERSION
+
+
+def test_the_state_type_may_be_named_by_class_or_by_full_name():
+    table = fx.counter_aggregate([])
+    by_class = describe(table, state_type=order_pb2.OrderState)
+    by_name = describe(table, state_type="orders.v1.OrderState")
+    assert by_class.aggregate.state.type_name == "orders.v1.OrderState"
+    assert by_name.aggregate.state == by_class.aggregate.state
+
+
+def test_a_process_manager_declares_nothing_by_default():
+    described = describe(
+        ProcessManagerDispatch("bare", "bare", Rebuilder(counter_pb2.CounterState))
+    ).process_manager
+    assert list(described.input_aggregates) == []
+    assert list(described.starting_types) == []
+    assert list(described.sends) == []
+
+
+# --- options read from each message's descriptor ---------------------------------
+
+
+def _runtime_messages():
+    """Messages whose protos set the options the fixtures do not: a command
+    with a conflict mode and a ``(root)`` UUID field, a fact with a
+    ``(root)`` string field, and an event that commutes with another. Built
+    at run time in the default pool."""
+    name = "test/describe/options.proto"
+    pool = descriptor_pool.Default()
+    try:
+        pool.FindFileByName(name)
+    except KeyError:
+        file = descriptor_pb2.FileDescriptorProto(
+            name=name,
+            package="test.describe",
+            syntax="proto3",
+            dependency=["io/angzarr/v1/options.proto", "io/angzarr/v1/types.proto"],
+        )
+        place = file.message_type.add(name="Place")
+        option = place.options.Extensions[options_pb2.command]
+        option.conflict = options_pb2.CONFLICT_MODE_COMMUTATIVE
+        option.emits.append("test.describe.Placed")
+        root = place.field.add(
+            name="order",
+            number=3,
+            type=descriptor_pb2.FieldDescriptorProto.TYPE_MESSAGE,
+            type_name=".io.angzarr.v1.UUID",
+            label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+        )
+        root.options.Extensions[options_pb2.root] = True
+        arrived = file.message_type.add(name="Arrived")
+        arrived.options.Extensions[options_pb2.fact].emits.append(
+            "test.describe.Placed"
+        )
+        key = arrived.field.add(
+            name="key",
+            number=2,
+            type=descriptor_pb2.FieldDescriptorProto.TYPE_STRING,
+            label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+        )
+        key.options.Extensions[options_pb2.root] = True
+        placed = file.message_type.add(name="Placed")
+        placed.options.Extensions[options_pb2.commutes_with].append(
+            "test.describe.Placed"
+        )
+        pool.Add(file)
+    return {
+        n: message_factory.GetMessageClass(
+            pool.FindMessageTypeByName(f"test.describe.{n}")
+        )
+        for n in ("Place", "Arrived", "Placed")
+    }
+
+
+def test_a_messages_options_are_described_as_its_proto_declares_them():
+    _runtime_messages()
+    table = (
+        AggregateDispatch("placing", "placing", Rebuilder(counter_pb2.CounterState))
+        .on_command("test.describe.Place", lambda _c, _s, _x: [])
+        .on_fact("test.describe.Arrived", lambda _f, _s, _x: [])
     )
-    assert _refusal(descriptor) == (
-        "COORDINATOR_REASON_MISSING_STATE_TYPE",
-        {
-            "component": "Fulfillment",
-            "component_kind": "COMPONENT_KIND_PROCESS_MANAGER",
-        },
+    described = describe(table, rules_version=VERSION).aggregate
+    assert list(described.commands) == [
+        types_pb2.CommandDescriptor(
+            type_name="test.describe.Place",
+            conflict=options_pb2.CONFLICT_MODE_COMMUTATIVE,
+            emits=["test.describe.Placed"],
+            root=types_pb2.RootField(number=3, kind=types_pb2.ROOT_KIND_UUID),
+        )
+    ]
+    assert list(described.facts) == [
+        types_pb2.FactDescriptor(
+            type_name="test.describe.Arrived",
+            emits=["test.describe.Placed"],
+            root=types_pb2.RootField(number=2, kind=types_pb2.ROOT_KIND_NATURAL_KEY),
+        )
+    ]
+    # An emitted event is described once, with what it commutes with.
+    assert list(described.events) == [
+        types_pb2.EventDescriptor(
+            type_name="test.describe.Placed", commutes_with=["test.describe.Placed"]
+        )
+    ]
+
+
+def test_a_type_not_in_the_pool_is_described_by_name_alone():
+    table = AggregateDispatch(
+        "ghost", "ghost", Rebuilder(counter_pb2.CounterState)
+    ).on_command("test.describe.Unimported", lambda _c, _s, _x: [])
+    assert list(describe(table).aggregate.commands) == [
+        types_pb2.CommandDescriptor(type_name="test.describe.Unimported")
+    ]
+
+
+def test_describe_checks_nothing():
+    # The coordinator judges a descriptor (decision 14.42): a policy with no
+    # destination, a projector reading no aggregate and a missing rules
+    # version are all described as they are.
+    assert describe(PolicyDispatch("lone", "")).policy.output_aggregate == ""
+    assert describe(ProjectorDispatch("all", lambda: None)).projector == (
+        types_pb2.ProjectorDescriptor()
     )
-
-
-def test_an_output_domain_on_another_kind_is_refused():
-    descriptor = types_pb2.ComponentDescriptor(
-        name="CounterProjector",
-        kind=types_pb2.COMPONENT_KIND_PROJECTOR,
-        rules_version=VERSION,
-        output_domain="inventory",
-    )
-    assert _refusal(descriptor) == (
-        "COORDINATOR_REASON_OUTPUT_DOMAIN_ON_NON_POLICY",
-        {"component": "CounterProjector", "component_kind": "COMPONENT_KIND_PROJECTOR"},
-    )
-
-
-def test_the_rules_are_checked_in_the_coordinators_order():
-    # Every rule broken at once: the first, the rules version, is the one.
-    descriptor = types_pb2.ComponentDescriptor(
-        name="P",
-        kind=types_pb2.COMPONENT_KIND_POLICY,
-        starting_types=["x.Y"],
-        state=types_pb2.StateDescriptor(type_url="/x.S"),
-    )
-    assert _refusal(descriptor)[0] == "COORDINATOR_REASON_MISSING_RULES_VERSION"
-    descriptor.rules_version = VERSION
-    assert _refusal(descriptor)[0] == "COORDINATOR_REASON_STARTING_TYPES_ON_NON_PM"
-    del descriptor.starting_types[:]
-    assert _refusal(descriptor)[0] == "COORDINATOR_REASON_STATE_ON_STATELESS_KIND"
-    descriptor.ClearField("state")
-    assert _refusal(descriptor)[0] == "COORDINATOR_REASON_POLICY_INPUT_COUNT"
-    descriptor.inputs.add(domain="a")
-    descriptor.inputs.add(domain="b")
-    assert _refusal(descriptor)[0] == "COORDINATOR_REASON_POLICY_INPUT_COUNT"
-    del descriptor.inputs[1:]
-    assert _refusal(descriptor)[0] == "COORDINATOR_REASON_POLICY_NO_OUTPUT_DOMAIN"
-    descriptor.output_domain = "b"
-    assert _refusal(descriptor) is None
-
-
-# --- what angzarr-cli generates decodes equal to the hand construction --------
-
-# The CounterAggregate's descriptor as angzarr-cli generates it (the hex of
-# the `_descriptor.py` that `angzarr scaffold python` writes), at the
-# justfile's CLI_REV, for the handler-contract fixture, rules version 0.1.0:
-#
-#     angzarr scaffold python -I angzarr-project/features/handler-contract/fixture \
-#         --domain counter --no-lock --src <dir> counter.proto
-#
-# (buf may fail afterwards for want of options.proto; _descriptor.py is
-# written first). Regenerate it when the CLI changes what it generates.
-GENERATED_COUNTER_AGGREGATE = (
-    "0a10436f756e7465724167677265676174652205302e312e30280132220a1a2f"
-    "746573742e636f756e7465722e436f756e746572537461746512040a020203"
-)
-
-
-def test_a_generated_descriptor_decodes_equal_to_the_documented_construction():
-    generated = types_pb2.ComponentDescriptor.FromString(
-        bytes.fromhex(GENERATED_COUNTER_AGGREGATE)
-    )
-    # The README's table, field by field, for an aggregate.
-    by_hand = types_pb2.ComponentDescriptor(
-        name="CounterAggregate",
-        kind=types_pb2.COMPONENT_KIND_AGGREGATE,
-        rules_version="0.1.0",
-        state=_state("/test.counter.CounterState", STRICT, AGGREGATE_HANDLES),
-    )
-    assert generated == by_hand
-    assert describe(counter_aggregate([]), rules_version="0.1.0") == generated
-    # Byte for byte, too: the same fields, in the same order.
-    assert by_hand.SerializeToString() == generated.SerializeToString()
+    assert describe(fx.counter_aggregate([])).rules_version == ""
