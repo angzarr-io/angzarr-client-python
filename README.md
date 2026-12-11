@@ -1,35 +1,29 @@
-> **Status: currently out of scope.** This repository is behind the angzarr spec and is incompatible with the current runtime and API. It is not maintained until it is ported or archived.
->
-> - **Spec:** it targets angzarr-project `3213925` (2026-11-02); angzarr-project `main` is now `19f4bd7` (2026-11-20), and the `chore/project-f7362501` branch's bump to `f736250` was never merged.
-> - **Known differences:** the package builds, but 36 test modules fail at collection against the newer spec: the library still uses `CommandResponse` and `ConflictResolution` and the retired child handshake and descriptor checks (reason keys are ported). The port needs removal of `Handling` and `ConflictResolution`, `CommandResult`, the Command | Fact split, descriptor checks and the child handshake (now the coordinator's), and typed refusal messages. See `BEHIND-SPEC.md` on `chore/project-f7362501`.
-> - **Use instead:** [angzarr-client-rust](https://github.com/angzarr-io/angzarr-client-rust) and [angzarr-examples-rust](https://github.com/angzarr-io/angzarr-examples-rust) are the current reference implementations; the spec is [angzarr-project](https://github.com/angzarr-io/angzarr-project).
-
 # angzarr-client (Python)
 
 The home of [Angzarr](https://angzarr.io) for Python:
 
-- **`angzarr_client.router`** — the router, native Python (decision
-  14.42). It hosts one component (an aggregate, a process manager, a policy
-  or a projector) and does only dispatch: it routes by type URL, folds the
-  starting state and the pages the coordinator delivers, runs decide,
-  ingest, a policy's handlers and translating callbacks, and a projector,
-  reports a stale command's conflicts, and turns whatever escapes business
-  code into a key and its args. Admission, upcasting, snapshots, descriptor
-  validation, policy output checks and conflict judgement are the
-  coordinator's. Its complete contract is angzarr-project's
-  `features/handler-contract/` tier, which the Rust router
-  ([angzarr-router](https://github.com/angzarr-io/angzarr-router), the
-  reference) runs too.
-- **Coordinator clients** — `CommandHandlerClient`, `QueryClient`, `DomainClient`
-  and the `CommandBuilder` /
-  `QueryBuilder` fluent builders, for code that talks to a running
-  coordinator.
-- **`ComponentHost`** — a generic gRPC host for the registered components:
-  the coordinator-facing framework services, health/readiness, transport
-  from the environment, and a hook for the application's own services.
-- **`angzarr_client.testing`** — test helpers (`make_cover`,
-  `make_event_book`, `uuid_for`, `ScenarioContext`, …), imported from that
-  module explicitly.
+- **`angzarr_client.router`**: the router, native Python (decision 14.42).
+  It hosts one component (an aggregate, a process manager, a policy or a
+  projector) on the component contract's messages
+  (`io.angzarr.component.v1`) and does only dispatch. It routes by type
+  URL, folds the history the coordinator delivers, and runs a command's or
+  a fact's handler (Handle, Record), a policy's or a process manager's
+  reaction and its refusal callback (React, ReactToRefusal), and a
+  projector (Project). Whatever escapes business code becomes a key and its
+  args. Admission, upcasting, snapshots, descriptor validation, output
+  checks and conflict judgement are the coordinator's. Its complete
+  contract is angzarr-project's `features/handler-contract/` tier, which
+  the Rust router (`angzarr-router`, the reference) runs too.
+- **Coordinator clients**: `CommandHandlerClient`, `QueryClient`,
+  `DomainClient` and the `CommandBuilder` / `QueryBuilder` fluent builders,
+  for code that talks to a running coordinator.
+- **`ComponentHost`**: a gRPC host for the one registered component. It
+  serves the component's kind service and `ComponentService`, health and
+  readiness, the transport the environment selects, and the application's
+  own services.
+- **`angzarr_client.testing`**: test helpers (`make_cover`,
+  `make_event_book`, `uuid_for`, `ScenarioContext`, and others), imported
+  from that module explicitly.
 
 ## Installing
 
@@ -43,7 +37,8 @@ pip install "angzarr-client @ git+https://github.com/angzarr-io/angzarr-client-p
 ## Generating a component
 
 Declare components in proto with the `(io.angzarr.v1.component)`,
-`(io.angzarr.v1.command)` and `(io.angzarr.v1.event)` options (see
+`(io.angzarr.v1.command)`, `(io.angzarr.v1.fact)` and
+`(io.angzarr.v1.event)` options (see
 angzarr-project's `options.proto`), then scaffold the domain's project with
 the [angzarr CLI](https://github.com/angzarr-io/angzarr-cli): `angzarr
 scaffold python --domain <domain>` writes the domain's logic interface and
@@ -70,143 +65,166 @@ host.add_aggregate(new_thing_aggregate_dispatch(ThingLogicImpl()), DESCRIPTOR)
 host.run()   # binds the transport the environment selects; stops on SIGTERM / SIGINT
 ```
 
-A host serves exactly ONE component (one business process is one component):
-`add_policy`, `add_process_manager` or `add_projector` instead of
-`add_aggregate`, each with its generated descriptor. A host given a second
-component refuses to start. An upcaster is its component's sidecar, a
-process of its own (decision 14.39): a host given only `add_upcaster`
-serves `UpcasterService` and health, and a host given a component and an
-upcaster refuses to start. `rules_version` is the binary's full build
-version: every hosted component reports it on every answer. A component's
-host always serves `ComponentService.Describe`, answered with its generated
-descriptor unchanged, which the coordinator calls to learn the component
-it hosts and validates. The transport comes from the environment: `TRANSPORT_TYPE=tcp`
-(default; `ANGZARR_BIND_ADDRESS`, else `[::]:$PORT`) or `TRANSPORT_TYPE=uds`
-(`$UDS_BASE_PATH/$SERVICE_NAME[-<qualifier>].sock`, removed on shutdown).
-Health reports `NOT_SERVING` until the server listens, and again once shutdown
-begins; in-flight calls then finish within the
-grace period. A coded failure from a handler travels as its gRPC status, with
-a `google.rpc.Status` / `ErrorInfo` (reason = the error code) in
-`grpc-status-details-bin`.
+A host serves exactly ONE component (one business process is one
+component): `add_policy`, `add_process_manager` or `add_projector` instead
+of `add_aggregate`, each with its descriptor. Each kind is served on its
+own service: an aggregate on `CommandHandlerService` (Handle, Record), a
+policy on `PolicyService` and a process manager on `ProcessManagerService`
+(React, ReactToRefusal), a projector on `ProjectorService` (Project).
+`start` refuses (`ConfigurationError`) a host with no component
+(`ANGZARR_REASON_NO_COMPONENTS_REGISTERED`), a second component
+(`ANGZARR_REASON_DUPLICATE_COMPONENT`, details `registered`, `refused`),
+a component beside an upcaster (`ANGZARR_REASON_UPCASTER_WITH_COMPONENT`)
+and a second start (`HOST_ALREADY_STARTED`). An upcaster is its
+component's sidecar, a process of its own (decision 14.39): a host given
+only `add_upcaster` serves `UpcasterService` and health.
+
+`rules_version` is the binary's full build version: every answer of the
+hosted component reports it, unless its table carries its own
+(`with_rules_version`). The host always serves
+`ComponentService.Describe`, answered with the descriptor it was given,
+unchanged; the coordinator pulls it and judges it, and the host checks
+nothing. The transport comes from the environment: `TRANSPORT_TYPE=tcp`
+(default; `ANGZARR_BIND_ADDRESS`, else `[::]:$PORT`) or
+`TRANSPORT_TYPE=uds` (`$UDS_BASE_PATH/$SERVICE_NAME[-<qualifier>].sock`,
+removed on shutdown). Health reports `NOT_SERVING` until the server
+listens, and again once shutdown begins; in-flight calls then finish within
+the grace period.
+
+A business answer is never an error status (decision 14.124): a command's
+typed refusal (one of the messages its `(command)` option `refuses`) is
+raised as `Refused(message)` and answered OK in `HandleResponse`'s
+`refused` arm. Every other failure travels as its gRPC status with a
+`google.rpc.Status` / `ErrorInfo` (reason = the key, metadata = its args)
+in `grpc-status-details-bin`. A handler's own bug is `Bug(key, **args)` or
+`RetryableBug(key, status, **args)`, both
+`ANGZARR_REASON_UNHANDLED_HANDLER_ERROR` caused by the key.
 
 ### Writing a component by hand
 
 Everything the CLI generates can be replaced by hand. The dispatch table
 is `angzarr_client.router`'s `AggregateDispatch`, `ProcessManagerDispatch`,
-`PolicyDispatch` or `ProjectorDispatch`, filled in with its handlers;
-handlers are ordinary synchronous functions (the host runs them on its
-worker pool). The descriptor, which the CLI writes as a hex-encoded
-protobuf in `_descriptor.py`, is built from the table by `describe`:
+`PolicyDispatch` or `ProjectorDispatch`, filled in with its handlers.
+Handlers are ordinary synchronous functions, run on the host's worker
+pool. `describe` builds the descriptor from the table:
 
 ```python
-from angzarr_client import ComponentHost, describe
-from angzarr_client.router import PolicyDispatch, ProcessManagerDispatch, ProjectorDispatch, Rebuilder
+from angzarr_client import ComponentHost, ProcessManagerDeclares, describe
+from angzarr_client.router import (
+    AggregateDispatch, Emit, PolicyDispatch, ProcessManagerDispatch,
+    ProjectorDispatch, Reaction, Rebuilder, Refused, command, fact,
+)
 
-# A projector over several source domains: one input per domain. Each fold is
-# (projection, event, ctx), each policy handler (event, ctx): ctx is the
-# event's PageContext, its cover, sequence and whole EventMeta.
+# An aggregate: its state, its appliers, its command and fact handlers.
+# A handler is (payload, state, ctx); it returns its events (or an Emit
+# with a continuation), or raises Refused with one of its typed refusals.
+counter = (
+    AggregateDispatch("counter", "counter", Rebuilder(CounterState).apply(
+        "my.v1.Increased", lambda state, event: ...))
+    .on_command("my.v1.IncreaseBy", increase_by)
+    .on_fact("my.v1.Imported", imported)
+)
+
+# A projector over several source aggregates. Each handler is
+# (projection, event, ctx): ctx is the event's PageContext (its cover,
+# sequence and whole EventMeta). With no finisher it answers no projection.
 totals = (
-    ProjectorDispatch("Totals", TotalsView)
-    .for_domains("order", "refund")
-    .on_event("orders.v1.OrderPlaced", add_order)
-    .on_event("refunds.v1.Refunded", subtract_refund)
+    ProjectorDispatch("totals", TotalsView)
+    .for_aggregates("alpha", "beta")
+    .on_event("my.v1.Increased", add_one)
+    .finish(lambda view, book: view)
 )
 host = ComponentHost(rules_version=__version__)
 host.add_projector(totals, describe(totals, rules_version=__version__))
 
-# A policy: its one input domain and its one output domain.
-reserve = PolicyDispatch("ReserveStock", "order", "inventory").on_event("orders.v1.OrderPlaced", reserve_items)
-describe(reserve, rules_version=__version__)
+# A policy: its source aggregate per handler, its one output aggregate, and
+# what it sends. A handler is (event, ctx) and returns its outputs, each a
+# command(root, message) or a fact(root, message); a refused command it sent
+# comes back to on_refused.
+reserve = (
+    PolicyDispatch("reserving", "inventory")
+    .on_event("order", "my.v1.OrderPlaced", lambda event, ctx: [command(root, Reserve())])
+    .sending("my.v1.Reserve", "my.v1.Unavailable")
+    .on_refused(lambda cmd, refusal, ctx: [fact(root, Unavailable())])
+)
 
-# A process manager: a state, and the types that start an instance.
-fulfil = ProcessManagerDispatch("Fulfilment", "fulfilment", Rebuilder(FulfilmentState)).on_command(...)
-describe(fulfil, rules_version=__version__, starting_types=[StartFulfilment])
+# A process manager: its own aggregate and state. A handler is
+# (event, state, ctx) and returns a Reaction: its own events and its outputs.
+# What it reads, what starts an instance and what it sends are its
+# descriptor's, given to describe.
+fulfil = ProcessManagerDispatch("fulfilment", "fulfilment", Rebuilder(FulfilmentState)).on_event(
+    "my.v1.OrderPlaced", lambda event, state, ctx: Reaction(events=[Started()], outputs=[...]))
+describe(fulfil, rules_version=__version__, declares=ProcessManagerDeclares(
+    input_aggregates=["order"], starting_types=[OrderPlaced], sends=[Reserve]))
 ```
 
-The `ComponentDescriptor` (angzarr-project `types.proto`) the coordinator
-pulls with `ComponentService.Describe`, field by field, as `describe` fills
-it from the table:
+The `ComponentDescriptor` (angzarr-project `types.proto`) is its `name`,
+its `rules_version` and one arm of its `kind`:
 
-| field | set for | value |
-|---|---|---|
-| `name` | every kind | the table's `name` |
-| `kind` | every kind | `COMPONENT_KIND_AGGREGATE`, `_PROCESS_MANAGER`, `_POLICY` or `_PROJECTOR` |
-| `rules_version` | every kind, required | the build version: `rules_version=`, else the table's own; it must be the version every answer reports (the table's own, else `ComponentHost(rules_version=...)`), and the host refuses a descriptor of any other at once (`ConfigurationError`, code `HOST_REASON_DESCRIPTOR_RULES_VERSION_MISMATCH`, details `component`, `described`, `reported`) |
-| `inputs` | policy, projector | the domains it subscribes to: a policy's one `input_domain`; a projector's source domains (`for_domains`), each named: there is no wildcard domain (decision 14.53), and a projector naming none is refused, by `describe` and by the host (`ConfigurationError`, code `HOST_REASON_PROJECTOR_NO_INPUT_DOMAIN`, details `component`; decision 14.55) |
-| `state.type_url` | aggregate, process manager, required | `"/"` and the state message's full name (`"/orders.v1.OrderState"`): `state_type=` (a message class or a full name), else the class the table's `Rebuilder` makes |
-| `state.options.conflict_resolutions` | aggregate, process manager | the full resolved list: `STRICT` and `AGGREGATE_HANDLES`, which every state supports, plus `resolutions=` (else what the state message's `(io.angzarr.v1.state)` option lists; in practice `COMMUTATIVE`), deduplicated, in enum-number order: `[STRICT, AGGREGATE_HANDLES]` or `[COMMUTATIVE, STRICT, AGGREGATE_HANDLES]`. Never `UNSPECIFIED` |
-| `starting_types` | process manager only | the full type NAMES, no type URL prefix (`"orders.v1.StartFulfilment"`), of the commands and facts that start an instance: `starting_types=` (message classes or names; a type URL is cut to its name). An input for a correlation with no instance whose type is not listed is not delivered |
-| `output_domain` | policy only, required | the one domain its commands go to: the table's `output_domain` |
+| arm | what `describe` fills it with |
+|---|---|
+| `aggregate` | its aggregate, its state's full name, each command and fact with what its `(command)` or `(fact)` option declares (conflict mode, refusals, emits, root field), and every event it folds or emits, each with its `commutes_with` |
+| `process_manager` | its aggregate, its state, the `input_aggregates`, `starting_types` and `sends` given in `declares=`, and the events it folds |
+| `policy` | its input aggregates (one per `on_event` source), its output aggregate and what it sends |
+| `projector` | its input aggregates (`for_aggregates`), each named: there is no wildcard aggregate (decision 14.53) |
 
-The coordinator refuses a descriptor that breaks one of these rules (in this
-order, each its `CoordinatorReason` key): an empty `rules_version`
-(`COORDINATOR_REASON_MISSING_RULES_VERSION`); `starting_types` on a kind
-other than a process manager (`COORDINATOR_REASON_STARTING_TYPES_ON_NON_PM`);
-no `state` on an aggregate or a process manager
-(`COORDINATOR_REASON_MISSING_STATE_TYPE`), or a `state` on a policy or a
-projector (`COORDINATOR_REASON_STATE_ON_STATELESS_KIND`); a policy without
-exactly one input (`COORDINATOR_REASON_POLICY_INPUT_COUNT`) or without an
-`output_domain` (`COORDINATOR_REASON_POLICY_NO_OUTPUT_DOMAIN`); an
-`output_domain` on any other kind
-(`COORDINATOR_REASON_OUTPUT_DOMAIN_ON_NON_POLICY`). A refused component is
-never delivered to. `describe` never builds such a descriptor: it raises
-`ConfigurationError` with that key as its code.
-
-`describe` builds what the CLI generates: `just codegen-check` checks that
-`describe` of each scaffolded component's dispatch equals its generated
-`DESCRIPTOR`, and a test pins a generated descriptor's bytes against the
-construction above.
-
-A descriptor built any other way (by hand, as a `types_pb2.ComponentDescriptor`)
-works the same: the host answers `Describe` with whatever it is given,
-unchanged.
+A message's options are read from its descriptor in the default pool (its
+generated module must be imported); a type not found there is described by
+name alone. The coordinator validates the descriptor and refuses a
+component whose descriptor breaks its rules; `describe` and the host do
+not check it. A descriptor built any other way (by hand, as a
+`types_pb2.ComponentDescriptor`) is served the same way.
 
 ### A process manager's rollback
 
 `Compensation` (decision 14.74) pairs each step of a process manager, in
-code, with its undo, and builds the rollback from them; its journal is the
-PM's own events, folded into its state. `step(name, completed_by=,
-undoes=, recorded=, undo=)` registers a step: `recorded(state)` reads the
-event that recorded it done (a `completed_by`, or None while it is not),
-`undo(event)` builds its undo, an event of the PM's own that its outbound
-policy turns into `undoes` (the destination's message class). Registering
-checks `undoes` against its descriptor: one declared a command, which may be
-refused, is warned of (`warnings`, logged, code `UNDO_TARGETS_COMMAND`,
-details `step`, `command`). `rollback(state, reason)` is the failed event,
-then each completed step's undo, newest first; `reply(state, event)` the
-reply, and once rolled back its undo at once; `undo_refused(state,
-undoes)` the step's CompensationFailed. angzarr-embedded's
-`markup::Compensation` is the same in Rust.
+code, with its undo, and builds the rollback from them. Its journal is the
+PM's own events, folded into its state.
+
+```python
+compensation = (
+    Compensation(failed=lambda state, reason: WorkFailed(reason=reason),
+                 rolled_back=lambda state: state.failed)
+    .step("hold", completed_by=HoldRecorded, undoes=HoldReleased,
+          recorded=lambda state: HoldRecorded(hold_id=state.hold_id) if state.hold_id else None,
+          undo=lambda done: fact(holder_root, HoldReleased(hold_id=done.hold_id)))
+)
+```
+
+`step(name, completed_by=, undoes=, recorded=, undo=)` registers a step:
+`recorded(state)` reads the event that recorded it done (or None while it
+is not), and `undo(event)` builds the output that sends its undo. An undo
+is a fact of the step's destination (decision 14.83), so it is never
+refused: a step whose `undoes` is declared a command is refused at
+registration (`UndoTargetsCommand`, code `UNDO_TARGETS_COMMAND`, details
+`step`, `command`). `rollback(state, reason)` answers a `Reaction` of the
+failed event and each completed step's undo, newest first, from React or
+ReactToRefusal alike. `reply(state, reply)` answers the reply event, and
+once rolled back, its undo.
+
+`AggregateDispatch.check_step_idempotent(state, ctx, step)` is a test
+helper (decision 14.104): it runs a step, folds its events into a copy of
+the state, and runs it again there. It raises `NotIdempotent` when the
+second run emits anything or continues.
 
 ### As a child of an in-app runtime
 
-angzarr-embedded (the Rust runtime that runs inside an application) launches
-a Python component as a child process (by default `uv run --locked <entry
-point>`) and calls it over gRPC on a Unix socket. The child calls
-`run_child(host)` (`angzarr_client.child`) instead of `host.run()`:
+angzarr-embedded (the Rust runtime that runs inside an application)
+launches a Python component as a child process and calls it over gRPC on a
+Unix socket. The child calls `run_child(host)` (`angzarr_client.child`)
+instead of `host.run()`. The launch protocol is angzarr-project's
+`docs/design/child-protocol.md`, the same for every language; this package
+runs its scenarios, `parity/client/child.feature`, against `run_child`.
 
-The launch protocol is angzarr-project's `docs/design/child-protocol.md`
-(decisions 14.59 and 14.62), the same for every language; this package runs its
-scenarios, `parity/client/child.feature`, against `run_child`.
-
-- the socket is `$ANGZARR_SOCKET` (made absolute), else a fresh path in the
-  system temporary directory. It is UTF-8: given one that is not, the child
-  binds nothing and fails without a handshake;
-- once the host is SERVING, the child writes exactly one line to stdout,
-  `angzarr-handshake v1 unix:<absolute-socket-path>`, then closes stdout.
-  Nothing else ever goes to stdout: logs and stray prints go to stderr. A
-  child that exits without the line failed to start, and its stderr says why;
-- it serves until stdin reaches end of file or it gets SIGTERM or SIGINT,
-  then stops gracefully and removes the socket.
-
-A parent reads the line with `parse_handshake`: `None` for a line whose first
-word is not `angzarr-handshake` (a banner, which a parent skips), the address
-for a handshake, and a `ConfigurationError` under
-`HOST_REASON_HANDSHAKE_MALFORMED` (details `line`) for a line that starts
-`angzarr-handshake` but is not a v1 handshake, a path that is not UTF-8
-included. It takes the line as text or as the bytes read; a refused line of
-bytes that is not UTF-8 comes back with each byte outside printable ASCII,
-and each backslash, written `\xhh` (`escaped`). `v1` is the format version.
+- The socket is `$ANGZARR_SOCKET`, made absolute. A child given none
+  (`CHILD_SOCKET_UNSET`) or one that is not UTF-8 (`CHILD_SOCKET_NOT_UTF8`)
+  binds nothing and fails to start.
+- Readiness is health: the parent checks `grpc.health.v1` for the overall
+  server at the socket until it answers SERVING, then calls
+  `ComponentService.Describe` and the component's kind service.
+- Stdout carries no protocol: logs and stray prints go to stderr.
+- The child serves until stdin reaches end of file or it gets SIGTERM or
+  SIGINT, then stops gracefully and removes the socket.
 
 ## Coordinator clients
 
@@ -214,23 +232,32 @@ and each backslash, written `\xhh` (`escaped`). `v1` is the format version.
 from angzarr_client import DomainClient
 
 client = DomainClient.connect("localhost:1310")
-response = (
+result = (
     client.command_handler
-    .command("my-domain", root)
+    .command("my-aggregate", root)
     .with_command("/my.v1.DoSomething", do_something)
-    .with_expected_sequence(seen_next_sequence)   # optional Handling
+    .with_expected_sequence(seen_next_sequence)   # optional
     .execute()
 )
-events = client.query.query("my-domain", root).get_event_book()
+if result.WhichOneof("answer") == "refused":
+    ...  # result.refused: the typed refusal, packed
+events = client.query.query("my-aggregate", root).get_event_book()
 workflow = client.get_correlated_events(correlation_id)
+streams = client.list_streams("my-aggregate")   # one Cover per stream
+accepted = client.record(reference_book)        # a fact: always accepted
 ```
 
 A command is sent in one of three modes, named after the coordinator RPCs:
 `execute_async()` / `handle_async()` (HandleAsync: returns once accepted,
-answers nothing), `execute()` / `handle()` (Handle: the decision) and
-`execute_sync()` / `handle_sync()` (HandleSync: the decision plus the
-synchronous projectors in `response.outcome`). A stale expected sequence fails
-with an error whose `is_aborted()` is true.
+answers nothing), `execute()` / `handle()` (Handle: a `CommandResult`,
+`accepted` with the events, or `refused` with the typed refusal) and
+`execute_sync()` / `handle_sync()` (HandleSync: as Handle, and the
+projections of the synchronous projectors named). A fact is recorded with
+`record()` (Record: `Accepted`) or `record_sync()` (RecordSync: as Record,
+and the projections). A stale expected sequence fails with an error whose
+`is_aborted()` is true. `list_streams(aggregate=None)` lists every
+stream, or one aggregate's; a caller not allowed to list is refused
+PERMISSION_DENIED, never answered an empty list.
 
 Type URLs are `"/"` + the message's fully-qualified name (`TYPE_URL_PREFIX`);
 any prefix is accepted on input, matching by the name after the last `/`.
@@ -258,7 +285,7 @@ Tests:
 
 - `tests/router/` — angzarr-project's `features/handler-contract/` tier,
   the router's complete contract, run in place against the router over the
-  tier's fixtures (`test_handler_contract.py`, business code in
+  tier's fixtures (one step module per feature, business code in
   `contract.py`), the router's unit tests and the host's.
 - `tests/client/` — angzarr-project's `features/client` client-surface tier and
   `parity/client` against the coordinator clients and a test backend.

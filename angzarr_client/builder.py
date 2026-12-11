@@ -208,14 +208,12 @@ class QueryBuilder:
 
         Last-selection-wins: clears any previously-set range selection.
 
-        Audit finding #34 (Option B — raise immediately): a malformed
-        ``rfc3339`` string raises ``InvalidTimestampError`` synchronously
-        rather than deferring to ``build()``. Previously the failure was
-        captured into a sticky ``_err`` field that survived subsequent
-        last-call-wins setters, making `qb.as_of_time("bad").as_of_sequence(5).build()`
-        raise the stale parse error. Mirrors Rust's
-        ``as_of_time(...) -> Result<Self>`` signature where the bad
-        call short-circuits at the call site.
+        A malformed ``rfc3339`` string raises ``InvalidTimestampError`` at
+        once, not at ``build()``: a failure kept for ``build()`` would
+        outlive a later last-call-wins setter (``as_of_sequence``) and
+        raise for a selection no longer in force. Mirrors Rust's
+        ``as_of_time(...) -> Result<Self>``, where the bad call
+        short-circuits at the call site.
         """
         ts = parse_timestamp(rfc3339)
         self._temporal = TemporalQuery()

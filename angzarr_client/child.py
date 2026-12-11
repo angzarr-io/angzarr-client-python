@@ -5,7 +5,7 @@ a business process written in Python as a child process and talks to it
 over gRPC on a Unix socket. The child is an ordinary
 :class:`~angzarr_client.host.ComponentHost`; :func:`run_child` adds the
 launch contract, angzarr-project's ``docs/design/child-protocol.md``
-(decisions 14.59, 14.62 and 14.63, as amended by 14.80: no handshake line),
+(decisions 14.59, 14.62, 14.63 and 14.80),
 the same for every language:
 
 - The socket path is ``socket_path`` when given, else the ``ANGZARR_SOCKET``
