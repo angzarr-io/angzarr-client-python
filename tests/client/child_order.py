@@ -8,10 +8,9 @@ With ``ANGZARR_TEST_READINESS_GATE`` naming a directory, the child's
 readiness is held, so a test forces the interleaving C-0750 is about
 instead of waiting for it: the host's readiness supervisor, which turns its
 health SERVING, does not start until the file ``release`` appears in that
-directory, and the first time the child's shim finds its health not yet
-SERVING, the fixture writes the file ``held`` there. A test that sees
-``held`` knows the child is bound, has looked at its health, and found it
-NOT_SERVING.
+directory, and once the host is bound and serving its health, the fixture
+writes the file ``held`` there. A test that sees ``held`` knows the child
+answers health at its socket and is not yet SERVING.
 """
 
 from __future__ import annotations
@@ -23,10 +22,9 @@ import pathlib
 from google.protobuf import wrappers_pb2
 from grpc_health.v1 import health_pb2
 
-from angzarr_client import ComponentHost, configure_logging, readiness
+from angzarr_client import ComponentHost, configure_logging, describe, readiness
 from angzarr_client.child import run_child
-from angzarr_client.proto.io.angzarr.v1 import types_pb2
-from angzarr_client.router import AggregateDispatch, Rebuilder, Router, pack
+from angzarr_client.router import AggregateDispatch, Rebuilder, Router
 
 GATE_ENV = "ANGZARR_TEST_READINESS_GATE"
 RULES_VERSION = "0.0.0+test"
@@ -35,14 +33,12 @@ RULES_VERSION = "0.0.0+test"
 def _order() -> AggregateDispatch:
     dispatch = AggregateDispatch(
         name="order-component",
-        domain="order",
+        aggregate="order",
         rebuilder=Rebuilder(wrappers_pb2.Int64Value),
     )
 
     def handle(command, state, cctx):
-        book = types_pb2.EventBook()
-        book.pages.add().payload.CopyFrom(pack(wrappers_pb2.Int64Value(value=1)))
-        return book
+        return [wrappers_pb2.Int64Value(value=1)]
 
     dispatch.on_command("google.protobuf.StringValue", handle)
     return dispatch
@@ -50,7 +46,8 @@ def _order() -> AggregateDispatch:
 
 def _hold_readiness(host: ComponentHost, gate: pathlib.Path) -> None:
     """Hold ``host``'s readiness until ``gate/release`` exists, and write
-    ``gate/held`` the first time its health is read while not SERVING."""
+    ``gate/held`` once it is bound (its start returned), still not
+    SERVING."""
     supervise = readiness.run_supervisor
 
     async def held_supervisor(**kwargs):
@@ -59,27 +56,22 @@ def _hold_readiness(host: ComponentHost, gate: pathlib.Path) -> None:
         await supervise(**kwargs)
 
     readiness.run_supervisor = held_supervisor
-    health_status = host.health_status
+    start = host.start
 
-    def status(service: str = "") -> int | None:
-        found = health_status(service)
-        if found != health_pb2.HealthCheckResponse.SERVING:
-            (gate / "held").touch()
-        return found
+    def started(address: str | None = None) -> str:
+        bound = start(address)
+        assert host.health_status("") != health_pb2.HealthCheckResponse.SERVING
+        (gate / "held").touch()
+        return bound
 
-    host.health_status = status
+    host.start = started
 
 
 def main() -> None:
     configure_logging()
     host = ComponentHost(Router(), rules_version=RULES_VERSION)
     dispatch = _order()
-    host.add_aggregate(
-        dispatch,
-        types_pb2.ComponentDescriptor(
-            name=dispatch.name, kind=dispatch.kind, rules_version=RULES_VERSION
-        ),
-    )
+    host.add_aggregate(dispatch, describe(dispatch, rules_version=RULES_VERSION))
     gate = os.environ.get(GATE_ENV)
     if gate:
         _hold_readiness(host, pathlib.Path(gate))
