@@ -1,7 +1,9 @@
 [build-system]
 # grpcio-tools generates the framework protos (protoc + gRPC plugin, protobuf
-# 7.x gencode; hatch_build.py, scripts/proto_build.py).
-requires = ["hatchling", "grpcio-tools>=1.84,<1.85"]
+# 7.x gencode; hatch_build.py, scripts/proto_build.py). The build loads the
+# generated reasons_pb2 to read its declared statuses, and it imports
+# google.rpc's code_pb2: googleapis-common-protos.
+requires = ["hatchling", "grpcio-tools>=1.84,<1.85", "googleapis-common-protos>=1.65"]
 build-backend = "hatchling.build"
 
 [project]
@@ -117,20 +119,22 @@ timeout_method = "thread"
 # tags (@C-NNNN, @EU-NNNN, @EA-NNNN) are not turned into marks at all
 # (tests/conftest.py, pytest_bdd_apply_tag).
 markers = [
-    "commutative: handling.feature, the COMMUTATIVE conflict report",
-    "conflict_nonce: handling.feature, the AGGREGATE_HANDLES conflict nonce",
     "context: context.feature, facts and handler context",
     "counter: counter_dispatch.feature, the CounterAggregate",
     "divergence(name, reason): a scenario where Python does other than the spec (tests/client/conftest.py, DIVERGENCES)",
     "describe: handling.feature, one component per business process",
+    "emit: handling.feature, a handler's Emit as one decision",
     "error_keys: handling.feature, errors as a key and its args",
     "folding: handling.feature, folding every page given",
+    "outcomes: handling.feature, a business answer is OK, a status no business answer",
     "policy: handling.feature and policy_dispatch.feature, policy reactions",
-    "policy_refusal: handling.feature, a policy's translating callback",
+    "policy_refusal: handling.feature, a policy's refusal callback",
+    "process_manager: handling.feature, a process manager's reaction",
     "projector: projector_dispatch.feature, the CounterProjector",
     "recorded_at: handling.feature, when the input was accepted",
     "rules_version: handling.feature, the build version on answers",
     "snapshot_source: handling.feature, the state answered on every response",
+    "typed_refusals: handling.feature, refusals are typed only",
     "unknown_type: handling.feature, a type no handler claims",
 ]
 
@@ -155,6 +159,7 @@ source_paths = [
     "angzarr_client/router/context.py",
     "angzarr_client/router/errors.py",
     "angzarr_client/router/policy.py",
+    "angzarr_client/router/process_manager.py",
     "angzarr_client/router/projector.py",
     "angzarr_client/router/router.py",
 ]

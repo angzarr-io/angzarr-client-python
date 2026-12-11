@@ -12,7 +12,7 @@ validation, output checks and stamping, conflict judgement) is the
 coordinator's. The handler-contract tier of angzarr-project is its complete
 contract."""
 
-from .aggregate import AggregateDispatch, Emit, Rebuilder
+from .aggregate import AggregateDispatch, Emit, NotIdempotent, Rebuilder
 from .context import (
     CommandContext,
     PageContext,
@@ -41,6 +41,7 @@ __all__ = [
     "CommandContext",
     "Emit",
     "GrpcCode",
+    "NotIdempotent",
     "PageContext",
     "PolicyDispatch",
     "ProcessManagerDispatch",

@@ -24,6 +24,7 @@ handler, not an aggregate (decision 14.118): it is
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
@@ -37,6 +38,7 @@ from .context import (
     Live,
     PageContext,
     as_any,
+    call,
     call_command,
     command_context,
     emitted_pages,
@@ -51,6 +53,7 @@ from .errors import (
     FOLD_FAILED_EMITTED,
     NO_FACT_HANDLER,
     UNKNOWN_COMMAND_TYPE,
+    CodedError,
     Refused,
     pack,
     unknown_type,
@@ -79,6 +82,33 @@ class Emit:
     def of(cls, *events) -> Emit:
         """These events, in order, and no continuation."""
         return cls(list(events))
+
+
+class NotIdempotent(AssertionError):
+    """Why a step is not idempotent on its own result
+    (:meth:`AggregateDispatch.check_step_idempotent`): a run of it failed
+    (``failed``, the coded error), or, run again on the state its own events
+    produce, it emitted these events (``emitted``, packed) or it emitted
+    nothing but continued (``continued``)."""
+
+    def __init__(
+        self,
+        *,
+        failed: CodedError | None = None,
+        emitted: list[any_pb2.Any] | None = None,
+        continued: bool = False,
+    ) -> None:
+        self.failed = failed
+        self.emitted = list(emitted or [])
+        self.continued = continued
+        if failed is not None:
+            text = f"a run of the step failed: {failed}"
+        elif self.emitted:
+            urls = ", ".join(event.type_url for event in self.emitted)
+            text = f"run again on its own result, the step emitted {urls}"
+        else:
+            text = "run again on its own result, the step continued"
+        super().__init__(text)
 
 
 def _emit(answer) -> Emit:
@@ -209,6 +239,31 @@ class AggregateDispatch:
         response.accepted.events.extend(answer)
         response.accepted.state.CopyFrom(pack(state))
         return response
+
+    def check_step_idempotent(self, state, ctx: CommandContext, step: Step) -> None:
+        """The client library's step-idempotence test helper (decision
+        14.104), for a command's step and a fact's alike (both answer an
+        :class:`Emit`): runs ``step`` on ``state``, folds its own events into
+        a copy, and runs it again there. Idempotent when the second run
+        emits nothing and continues nowhere; otherwise raises
+        :class:`NotIdempotent` naming the events the second run emitted,
+        that it continued, or a run's failure. ``state`` is not changed."""
+        page = PageContext(ctx.cover)
+        try:
+            first = _emit(call(page, step, state, ctx))
+            after = copy.deepcopy(state)
+            events = [as_any(event) for event in first.events]
+            meta = ctx.event_meta(self.rules_version)
+            self.rebuilder.apply_emitted(
+                after, events, ctx.cover, ctx.next_sequence, meta
+            )
+            again = _emit(call(page, step, after, ctx))
+        except CodedError as failed:
+            raise NotIdempotent(failed=failed) from None
+        if again.events:
+            raise NotIdempotent(emitted=[as_any(event) for event in again.events])
+        if again.then is not None:
+            raise NotIdempotent(continued=True)
 
     def _decide(self, thunk, payload, history, ctx: CommandContext):
         """Rebuild the state, then run ``thunk`` and its Emit to its end as
