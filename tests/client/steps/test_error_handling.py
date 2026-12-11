@@ -10,6 +10,8 @@ every error is asserted by its code and args, step rule 18).
 
 from __future__ import annotations
 
+import importlib
+import runpy
 from collections.abc import Iterator
 from concurrent import futures
 from dataclasses import dataclass, field
@@ -18,10 +20,15 @@ from uuid import uuid4
 import grpc
 import pytest
 from google.protobuf import any_pb2, duration_pb2
-from google.rpc import error_details_pb2
+from google.rpc import code_pb2, error_details_pb2, status_pb2
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from angzarr_client import CommandBuilder, QueryBuilder, QueryClient
+from angzarr_client import (
+    CommandBuilder,
+    CommandHandlerClient,
+    QueryBuilder,
+    QueryClient,
+)
 from angzarr_client._pb import Query
 from angzarr_client.diagnostic import display, render
 from angzarr_client.error_codes import codes, keys
@@ -36,6 +43,8 @@ from angzarr_client.errors import (
 from angzarr_client.proto.io.angzarr.transport.distributed.v1 import query_pb2_grpc
 from angzarr_client.proto.io.angzarr.v1 import reason_args
 from angzarr_client.router import CodedError, GrpcCode
+
+from ._fakes import GenericCommand, TestBackend, cover, order_type_url, root_for
 
 scenarios("parity/client/error_handling.feature")
 
@@ -96,6 +105,9 @@ class _State:
     error_variants: list[ClientError] = field(default_factory=list)
     server: grpc.Server | None = None
     endpoint: str = ""
+    backend: TestBackend | None = None
+    key: str = ""
+    same_key: bool = False
 
 
 @pytest.fixture
@@ -137,12 +149,31 @@ def _given_aggregate_not_exists(state: _State) -> None:
     state.current_error = _grpc_error(grpc.StatusCode.NOT_FOUND, "aggregate not found")
 
 
-@given(parsers.parse("the server aggregate is at sequence {seq:d}"))
-def _given_server_aggregate_at_sequence(state: _State, seq: int) -> None:
-    state.current_error = _grpc_error(
-        grpc.StatusCode.FAILED_PRECONDITION,
-        f"sequence mismatch: expected {seq}, got 3",
-    )
+@given(parsers.parse("the server stream's head is next_sequence {head:d}"))
+def _given_stream_head(state: _State, head: int) -> None:
+    state.backend = TestBackend()
+    state.backend.seed(cover("orders", "order-1"), "ItemAdded", head)
+
+
+def _reason_error(status: str, key: str) -> GRPCError:
+    """A gRPC error carrying ``key`` in its status's ErrorInfo, as a
+    coordinator sends it (decision 14.37)."""
+    code = getattr(grpc.StatusCode, status)
+    detail = status_pb2.Status(code=code.value[0], message=key)
+    detail.details.add().Pack(error_details_pb2.ErrorInfo(reason=key))
+    return GRPCError(_StubRpcError(code, key, detail.SerializeToString()))
+
+
+@given(
+    parsers.parse("a gRPC error with status {status} whose ErrorInfo reason is {key}")
+)
+def _given_reason_error(state: _State, status: str, key: str) -> None:
+    state.current_error = _reason_error(status, key)
+
+
+@given(parsers.parse("a gRPC error whose ErrorInfo reason is {key}"))
+def _given_reason_error_any_status(state: _State, key: str) -> None:
+    state.current_error = _reason_error("UNAVAILABLE", key)
 
 
 @given("the client lacks required permissions")
@@ -248,9 +279,32 @@ def _when_query_events(state: _State) -> None:
     pass
 
 
-@when(parsers.parse("I execute a mock command at sequence {seq:d}"))
-def _when_execute_mock_at_sequence(state: _State, seq: int) -> None:
-    pass
+@when(parsers.parse("I execute a mock command with expected sequence {seq:d}"))
+def _when_execute_mock_expecting(state: _State, seq: int) -> None:
+    # A real client against the test backend, whose coordinator judges
+    # the expected sequence before any business code.
+    client = CommandHandlerClient.from_channel(state.backend.channel())
+    command = (
+        client.command("orders", root_for("order-1"))
+        .with_command(order_type_url("AddItem"), GenericCommand(data="x"))
+        .with_expected_sequence(seq)
+    )
+    state.current_error = _capture(command.execute)
+
+
+@when("I inspect the error's reason key")
+def _when_inspect_reason(state: _State) -> None:
+    state.key = _err(state).code
+
+
+@when(parsers.parse("I compare it with the key {key}"))
+def _when_compare_key(state: _State, key: str) -> None:
+    # The key as the generated enum names it: its value's name, never its
+    # number.
+    from angzarr_client.proto.io.angzarr.v1 import reasons_pb2
+
+    named = reasons_pb2.AngzarrReason.Name(reasons_pb2.AngzarrReason.Value(key))
+    state.same_key = _err(state).code == named
 
 
 @when("I build a command without required fields")
@@ -383,6 +437,77 @@ def _then_code_failed_precondition(state: _State) -> None:
     err = _err(state)
     assert isinstance(err, GRPCError)
     assert err.grpc_code == grpc.StatusCode.FAILED_PRECONDITION
+
+
+@then("is_aborted should return true")
+def _then_is_aborted_true(state: _State) -> None:
+    assert _err(state).is_aborted()
+
+
+@then("code should return ABORTED")
+def _then_code_aborted(state: _State) -> None:
+    err = _err(state)
+    assert isinstance(err, GRPCError)
+    assert err.grpc_code == grpc.StatusCode.ABORTED
+
+
+@then(
+    parsers.parse(
+        'the error\'s reason is {key} with expected "{expected}" and actual "{actual}"'
+    )
+)
+def _then_reason_with_args(state: _State, key: str, expected: str, actual: str):
+    err = _err(state)
+    assert err.code == key
+    assert dict(err.details) == {"expected": expected, "actual": actual}
+
+
+@then(parsers.parse("the key is {key}"))
+def _then_key_is(state: _State, key: str) -> None:
+    assert state.key == key
+
+
+@then(parsers.parse('it is the value of enum {enum} in package "{package}"'))
+def _then_value_of_enum(state: _State, enum: str, package: str) -> None:
+    module = importlib.import_module(f"angzarr_client.proto.{package}.reasons_pb2")
+    assert module.DESCRIPTOR.package == package
+    assert state.key in module.DESCRIPTOR.enum_types_by_name[enum].values_by_name
+
+
+@then(parsers.parse("the key's status is the google.rpc.Code {status}"))
+def _then_key_status(state: _State, status: str) -> None:
+    # Each package's generated statuses (its reasons' (reason) options).
+    for package in (
+        "io/angzarr/v1",
+        "io/angzarr/transport/embedded/v1",
+        "io/angzarr/transport/distributed/v1",
+    ):
+        module = importlib.import_module(
+            f"angzarr_client.proto.{package.replace('/', '.')}.reason_args"
+        )
+        statuses = runpy.run_path(module.__file__)["STATUSES"]
+        if state.key in statuses:
+            assert statuses[state.key] == code_pb2.Code.Value(status)
+            assert _err(state).grpc_code.value[0] == statuses[state.key]
+            return
+    raise AssertionError(f"{state.key} is no package's key")
+
+
+@then("they are the same key, compared by name")
+def _then_same_key(state: _State) -> None:
+    assert state.same_key
+    assert isinstance(_err(state).code, str)
+
+
+@then("no number of the key is read from the error")
+def _then_no_number(state: _State) -> None:
+    # The error holds the key's name only: its ErrorInfo reason, as sent.
+    err = _err(state)
+    info = error_details_pb2.ErrorInfo()
+    assert err.status().details[0].Unpack(info)
+    assert info.reason == err.code
+    assert not err.code.isdigit()
+    assert not err.details
 
 
 @then("the error indicates optimistic lock failure")
@@ -576,11 +701,16 @@ def _then_invalid_argument_not_retryable(state: _State) -> None:
     ).is_invalid_argument()
 
 
-@then("FAILED_PRECONDITION should be retryable after state refresh")
-def _then_failed_precondition_retryable(state: _State) -> None:
-    assert _find(
-        state, _is_grpc_code(grpc.StatusCode.FAILED_PRECONDITION)
-    ).is_precondition_failed()
+@then(
+    "FAILED_PRECONDITION should NOT be retried as sent: "
+    "the caller re-reads and decides again"
+)
+def _then_failed_precondition_not_retried(state: _State) -> None:
+    # Identified as a precondition failure, never a connection error (the
+    # one class a retry policy resends as it was).
+    err = _find(state, _is_grpc_code(grpc.StatusCode.FAILED_PRECONDITION))
+    assert err.is_precondition_failed()
+    assert not err.is_connection_error()
 
 
 @then("I should be able to extract retry timing hints")
