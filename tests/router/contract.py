@@ -779,3 +779,19 @@ def order_placed_delivery(sequences) -> process_manager_pb2.ProcessManagerReques
         events=order_placed_book(sequences),
         history=types_pb2.EventBook(cover=cover_of("fulfillment", "order-1")),
     )
+
+
+# ---------------------------------------------------------------------------
+# Hosting: the build version the test hosts declare, and each table with its
+# descriptor, as a host registers a component.
+# ---------------------------------------------------------------------------
+
+TEST_RULES_VERSION = "0.0.0+test"
+
+
+def described(dispatch, rules_version: str = TEST_RULES_VERSION) -> tuple:
+    """``dispatch`` and the descriptor ``describe`` builds for it, as a
+    host of ``rules_version`` registers a component."""
+    from angzarr_client import describe
+
+    return dispatch, describe(dispatch, rules_version=rules_version)

@@ -1,24 +1,21 @@
 """Guardrail for the framework-proto descriptor-pool invariant.
 
-The binding and any consumer (an examples app, another binding) both generate
-the SAME shared framework contract (io.angzarr.v1.*, sererr) and register it
-into protobuf's process-global ``descriptor_pool.Default()``. protobuf keys the
-pool by proto FILE NAME and tolerates re-registration only when the copies are
-byte-identical (upb ``IsEqualByDef``); a divergent copy of the same file name
-raises ``duplicate file name``. So coexistence rests on every generator
-producing byte-identical descriptors for the shared files.
+Why it exists: this package and any consumer (an example app, another
+binding) both register the SAME shared framework contract (io.angzarr.v1,
+io.angzarr.component.v1, sererr) in protobuf's process-global
+``descriptor_pool.Default()``. protobuf keys the pool by proto FILE NAME and
+tolerates re-registration only when the copies are byte-identical (upb
+``IsEqualByDef``); a divergent copy of the same file name raises
+``duplicate file name``. So coexistence rests on every generator producing
+byte-identical descriptors for the shared files.
 
-The one thing that silently breaks that is a consumer-specific ``FileOptions``
-value (notably ``go_package``) baked into the serialized FileDescriptorProto:
-buf managed mode embeds it, so a binding-specific override makes the binding's
-shared descriptors diverge from every other party. ``buf.gen.yaml`` therefore
-DISABLES go_package management on the shared framework paths so their native
-(contract) value passes through identically everywhere.
+What silently breaks that is a consumer-specific ``FileOptions`` value
+(notably ``go_package``) baked into the serialized FileDescriptorProto. The
+build (grpcio-tools over the spec's protos, scripts/proto_build.py) must
+keep every file option exactly as the .proto declares it.
 
-These tests are hermetic (no buf, no network): they guard the invariant on the
-already-generated descriptors and pin the upb dedup semantics. The end-to-end
-"generate the contract twice and diff the bytes" check lives in angzarr-cli,
-the single deterministic generator. See framework-proto-collision.design.md.
+These tests are hermetic (no network): they guard the invariant on the
+already-generated descriptors and pin the upb dedup semantics.
 """
 
 from __future__ import annotations
@@ -29,21 +26,27 @@ from pathlib import Path
 import pytest
 from google.protobuf import descriptor_pb2, descriptor_pool
 
-from angzarr_client.proto.io.angzarr.v1 import (
+from angzarr_client.proto.io.angzarr.component.v1 import (
     command_handler_pb2,
+    component_pb2,
     policy_pb2,
     process_manager_pb2,
+    projector_pb2,
+    upcaster_pb2,
+)
+from angzarr_client.proto.io.angzarr.v1 import (
+    meta_pb2,
+    options_pb2,
+    reasons_pb2,
     types_pb2,
 )
 from angzarr_client.proto.sererr.v1 import sererr_pb2
 
-# The string/bool FileOptions buf managed mode can rewrite. Managed mode injects
-# values derived from the proto package (java_package, csharp_namespace, …) —
-# but the contract DECLARES some of these natively, so "must be empty" is wrong.
-# The correct invariant: the descriptor's file options equal exactly what the
-# .proto source declares. Any extra/changed option is a managed-mode mutation,
-# embedded in serialized_pb, that breaks byte-identity with a consumer not
-# running managed mode.
+# The string/bool FileOptions a generator can rewrite. The contract DECLARES
+# some of these natively, so "must be empty" is wrong. The invariant: the
+# descriptor's file options equal exactly what the .proto source declares.
+# Any extra or changed option is embedded in serialized_pb and breaks
+# byte-identity with every other consumer.
 _FILE_OPTION_FIELDS = [
     "go_package",
     "java_package",
@@ -62,9 +65,15 @@ _FILE_OPTION_FIELDS = [
 _SHARED_FRAMEWORK = [
     sererr_pb2,
     types_pb2,
+    options_pb2,
+    reasons_pb2,
+    meta_pb2,
     command_handler_pb2,
+    component_pb2,
     policy_pb2,
     process_manager_pb2,
+    projector_pb2,
+    upcaster_pb2,
 ]
 
 
@@ -102,12 +111,9 @@ def _descriptor_file_options(options) -> dict[str, object]:
 @pytest.mark.parametrize("module", _SHARED_FRAMEWORK, ids=lambda m: m.DESCRIPTOR.name)
 def test_shared_framework_descriptors_are_native(module):
     """A shared framework descriptor's file options must equal exactly what its
-    .proto declares — no managed-mode injection. Managed mode rewrites not just
-    go_package but java_package/csharp_namespace/etc.; any divergence from the
-    source means the serialized bytes differ from a consumer that doesn't run
-    managed mode, and the two copies collide in the global pool. buf.gen.yaml
-    must disable ALL managed options on the shared framework paths (a disable
-    entry with only `path:` and no `file_option:`)."""
+    .proto declares: any divergence from the source means the serialized bytes
+    differ from another consumer's, and the two copies collide in the global
+    pool."""
     name = module.DESCRIPTOR.name
     actual = _descriptor_file_options(module.DESCRIPTOR.GetOptions())
     expected = _declared_file_options(_proto_root() / name)
@@ -115,9 +121,8 @@ def test_shared_framework_descriptors_are_native(module):
     assert actual == expected, (
         f"{name} file options diverge from the .proto source.\n"
         f"  descriptor: {actual}\n  declared:   {expected}\n"
-        f"Extra/changed options are managed-mode mutations baked into "
-        f"serialized_pb that break byte-identity with a consumer not running "
-        f"managed mode."
+        f"Extra or changed options are baked into serialized_pb and break "
+        f"byte-identity with every other consumer."
     )
 
 

@@ -1,39 +1,44 @@
 """A projector, a policy and a process manager written by hand: no
-angzarr-cli output, only the router's dispatch tables, ordinary handler
+generated code, only the router's dispatch tables, ordinary handler
 functions and :func:`angzarr_client.describe`, each hosted by a
 ComponentHost and called over gRPC as its coordinator would.
 
-Handlers are synchronous: the router calls them directly and the host runs
-dispatch on its worker pool (no handler in this package is async)."""
+Why it exists: a component written without the code generator must be as
+servable as a generated one. Its descriptor comes from describe(), and its
+kind service answers the coordinator's calls. Handlers are synchronous: the
+router calls them directly and the host runs dispatch on its worker pool.
+"""
 
 from __future__ import annotations
 
-import grpc
 import pytest
 
 from angzarr_client import ComponentHost, describe
 from angzarr_client.proto.io.angzarr.component.v1 import (
-    command_handler_pb2_grpc,
     component_pb2,
     component_pb2_grpc,
+    policy_pb2,
     policy_pb2_grpc,
+    process_manager_pb2,
+    process_manager_pb2_grpc,
+    projector_pb2,
     projector_pb2_grpc,
 )
-from angzarr_client.proto.io.angzarr.v1 import policy_pb2, types_pb2
+from angzarr_client.proto.io.angzarr.v1 import types_pb2
 from angzarr_client.router import pack
 
+from . import contract as fx
 from .gen import counter_pb2, order_pb2
-from .hand import fulfilment, reserve, reserving, totals
-from .test_host import started  # noqa: F401 — the fixture
+from .hand import BETA_ROOT, fulfilment, fulfilment_declares, reserving, totals
+from .test_host import started  # noqa: F401 - the fixture
 
 VERSION = "2.0.0+hand"
 
 
-def _book(domain: str, *events, first: int = 0) -> types_pb2.EventBook:
-    book = types_pb2.EventBook()
-    book.cover.aggregate = domain
+def _book(aggregate: str, *events, first: int = 0) -> types_pb2.EventBook:
+    book = types_pb2.EventBook(cover=fx.cover_of(aggregate, f"{aggregate}-1"))
     for offset, event in enumerate(events):
-        book.pages.add(sequence=first + offset).payload.CopyFrom(pack(event))
+        book.pages.append(fx.event_page(first + offset, pack(event)))
     return book
 
 
@@ -42,7 +47,7 @@ def _describe_call(channel) -> types_pb2.ComponentDescriptor:
     return stub.Describe(component_pb2.DescribeRequest(), timeout=5)
 
 
-# --- a projector over several source domains -----------------------------------
+# --- a projector over several source aggregates ----------------------------------
 
 
 @pytest.fixture
@@ -53,33 +58,32 @@ def projector_channel(started):  # noqa: F811
     return started(host)
 
 
-def test_a_hand_written_projector_describes_each_source_domain(projector_channel):
+def test_a_hand_written_projector_describes_each_source(projector_channel):
     assert _describe_call(projector_channel) == types_pb2.ComponentDescriptor(
-        name="Totals",
-        kind=types_pb2.COMPONENT_KIND_PROJECTOR,
+        name="totals",
         rules_version=VERSION,
-        inputs=[types_pb2.Target(domain="alpha"), types_pb2.Target(domain="beta")],
+        projector=types_pb2.ProjectorDescriptor(input_aggregates=["alpha", "beta"]),
     )
 
 
-@pytest.mark.parametrize("domain", ["alpha", "beta"])
-def test_a_hand_written_projector_folds_a_book_of_each_source(
-    projector_channel, domain
+@pytest.mark.parametrize("aggregate", ["alpha", "beta"])
+def test_a_hand_written_projector_folds_a_run_of_each_source(
+    projector_channel, aggregate
 ):
     stub = projector_pb2_grpc.ProjectorServiceStub(projector_channel)
-    book = _book(domain, counter_pb2.Increased(), counter_pb2.Increased(), first=4)
-    projection = stub.Handle(book, timeout=5)
-    assert projection.projector == "Totals"
-    assert projection.cover.aggregate == domain
-    assert projection.next_sequence == 6
-    view = counter_pb2.CounterProjectorState.FromString(projection.projection.value)
+    run = _book(aggregate, counter_pb2.Increased(), counter_pb2.Increased(), first=4)
+    answer = stub.Project(projector_pb2.ProjectRequest(events=run), timeout=5)
+    view = counter_pb2.CounterProjectorState.FromString(answer.projection.value)
     assert view.count == 2
 
 
-def test_a_hand_written_projector_folds_nothing_of_another_domain(projector_channel):
+def test_a_hand_written_projector_folds_nothing_of_another_aggregate(
+    projector_channel,
+):
     stub = projector_pb2_grpc.ProjectorServiceStub(projector_channel)
-    projection = stub.Handle(_book("gamma", counter_pb2.Increased()), timeout=5)
-    view = counter_pb2.CounterProjectorState.FromString(projection.projection.value)
+    run = _book("gamma", counter_pb2.Increased())
+    answer = stub.Project(projector_pb2.ProjectRequest(events=run), timeout=5)
+    view = counter_pb2.CounterProjectorState.FromString(answer.projection.value)
     assert view.count == 0
 
 
@@ -94,35 +98,38 @@ def policy_channel(started):  # noqa: F811
     return started(host)
 
 
-def test_a_hand_written_policy_describes_its_input_and_output(policy_channel):
+def test_a_hand_written_policy_describes_its_sources_and_destination(policy_channel):
     assert _describe_call(policy_channel) == types_pb2.ComponentDescriptor(
-        name="Reserving",
-        kind=types_pb2.COMPONENT_KIND_POLICY,
+        name="reserving",
         rules_version=VERSION,
-        inputs=[types_pb2.Target(domain="alpha")],
-        output_domain="beta",
+        policy=types_pb2.PolicyDescriptor(
+            input_aggregates=["alpha"],
+            output_aggregate="beta",
+            sends=["test.counter.Reserve", "orders.v1.StockUnavailable"],
+        ),
     )
 
 
-def test_a_hand_written_policy_answers_its_commands_by_trigger(policy_channel):
+def test_a_hand_written_policy_answers_its_outputs_by_cause(policy_channel):
     stub = policy_pb2_grpc.PolicyServiceStub(policy_channel)
     book = _book("alpha", counter_pb2.Increased(), counter_pb2.Increased(), first=7)
-    response = stub.Handle(book, timeout=5)
-    assert [r.trigger_sequence for r in response.reactions] == [7, 8]
-    assert [c.cover.aggregate for r in response.reactions for c in r.outputs] == [
-        "beta",
-        "beta",
-    ]
+    answer = stub.React(policy_pb2.ReactRequest(events=book), timeout=5)
+    assert [o.cause.sequence for o in answer.outputs] == [7, 8]
+    assert [o.root for o in answer.outputs] == [BETA_ROOT, BETA_ROOT]
 
 
-def test_a_hand_written_policy_translates_a_refusal(policy_channel):
+def test_a_hand_written_policy_answers_a_refusal_with_outputs(policy_channel):
     stub = policy_pb2_grpc.PolicyServiceStub(policy_channel)
-    refusal = policy_pb2.Refusal()
-    refusal.command.CopyFrom(reserve("beta"))
-    response = stub.OnRefused(refusal, timeout=5)
-    fact = response.fact.page.fact.payload
+    refused = types_pb2.RefusedCommand(
+        trigger=_book("alpha", counter_pb2.Increased(), first=7)
+    )
+    refused.command.page.payload.CopyFrom(pack(counter_pb2.Reserve()))
+    answer = stub.ReactToRefusal(refused, timeout=5)
+    assert [o.WhichOneof("body") for o in answer.outputs] == ["fact"]
+    fact = answer.outputs[0].fact
     assert fact.type_url == "/orders.v1.StockUnavailable"
     assert order_pb2.StockUnavailable.FromString(fact.value).item == "x"
+    assert answer.outputs[0].cause.sequence == 7
 
 
 # --- a process manager ---------------------------------------------------------
@@ -134,62 +141,39 @@ def pm_channel(started):  # noqa: F811
     host = ComponentHost(rules_version=VERSION)
     host.add_process_manager(
         table,
-        describe(
-            table, rules_version=VERSION, starting_types=[order_pb2.StartFulfillment]
-        ),
+        describe(table, rules_version=VERSION, declares=fulfilment_declares()),
     )
     return started(host)
 
 
 def test_a_hand_written_process_manager_describes_its_state_and_starts(pm_channel):
-    described = _describe_call(pm_channel)
-    expected = types_pb2.ComponentDescriptor(
-        name="Fulfilment",
-        kind=types_pb2.COMPONENT_KIND_PROCESS_MANAGER,
+    assert _describe_call(pm_channel) == types_pb2.ComponentDescriptor(
+        name="fulfilment",
         rules_version=VERSION,
-        starting_types=["orders.v1.StartFulfillment"],
+        process_manager=types_pb2.ProcessManagerDescriptor(
+            aggregate="fulfilment",
+            state=types_pb2.StateDescriptor(type_name="orders.v1.FulfillmentState"),
+            input_aggregates=["order"],
+            starting_types=["orders.v1.OrderPlaced"],
+            sends=["orders.v1.ReserveStock"],
+            events=["orders.v1.FulfillmentStarted"],
+        ),
     )
-    expected.state.type_url = "/orders.v1.FulfillmentState"
-    expected.state.options.conflict_resolutions.extend(
-        [
-            types_pb2.CONFLICT_RESOLUTION_STRICT,
-            types_pb2.CONFLICT_RESOLUTION_AGGREGATE_HANDLES,
-        ]
-    )
-    assert described == expected
 
 
-def test_a_hand_written_process_manager_handles_its_starting_command(pm_channel):
-    stub = command_handler_pb2_grpc.CommandHandlerServiceStub(pm_channel)
-    request = types_pb2.ContextualCommand()
-    request.command.cover.aggregate = "fulfilment"
-    request.command.page.command.payload.CopyFrom(pack(order_pb2.StartFulfillment()))
-    response = stub.Handle(request, timeout=5)
-    assert [p.payload.type_url for p in response.events.pages] == [
-        "/orders.v1.FulfillmentStarted"
+def test_a_hand_written_process_manager_reacts_with_its_events_and_outputs(
+    pm_channel,
+):
+    stub = process_manager_pb2_grpc.ProcessManagerServiceStub(pm_channel)
+    request = process_manager_pb2.ProcessManagerRequest(
+        events=_book("order", order_pb2.OrderPlaced(), first=2),
+        history=types_pb2.EventBook(cover=fx.cover_of("fulfilment", "order-1")),
+    )
+    answer = stub.React(request, timeout=5)
+    assert [fx.type_name(e.event) for e in answer.events] == [
+        "orders.v1.FulfillmentStarted"
     ]
-    assert response.rules_version == VERSION
-    state = order_pb2.FulfillmentState()
-    response.events.snapshot.state.Unpack(state)
+    assert [o.cause.sequence for o in answer.outputs] == [2]
+    assert answer.rules_version == VERSION
+    state = order_pb2.FulfillmentState.FromString(answer.state.value)
     assert state.placed == 1
-
-
-def test_a_hand_written_process_manager_ingests_a_fact(pm_channel):
-    stub = command_handler_pb2_grpc.CommandHandlerServiceStub(pm_channel)
-    request = types_pb2.ContextualCommand()
-    request.command.cover.aggregate = "fulfilment"
-    request.command.page.fact.payload.CopyFrom(pack(order_pb2.ItemDelivered()))
-    response = stub.Handle(request, timeout=5)
-    assert [p.payload.type_url for p in response.events.pages] == [
-        "/orders.v1.ItemDelivered",
-        "/orders.v1.FulfillmentStarted",
-    ]
-
-
-def test_an_unhandled_command_is_refused_with_its_reason(pm_channel):
-    stub = command_handler_pb2_grpc.CommandHandlerServiceStub(pm_channel)
-    request = types_pb2.ContextualCommand()
-    request.command.page.command.payload.CopyFrom(pack(order_pb2.ShipOrder()))
-    with pytest.raises(grpc.RpcError) as err:
-        stub.Handle(request, timeout=5)
-    assert err.value.details() == "ANGZARR_REASON_UNKNOWN_COMMAND_TYPE"
