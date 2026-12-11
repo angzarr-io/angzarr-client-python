@@ -78,14 +78,14 @@ def state(monkeypatch) -> _World:
 # ---------------------------------------------------------------------------
 
 
-@given(parsers.parse('a running aggregate coordinator for domain "{domain}"'))
+@given(parsers.parse('a running aggregate coordinator for aggregate "{domain}"'))
 def _given_coordinator(state: _World, domain: str) -> None:
     state.backend = TestBackend(endpoint=f"{UDS_BASE}/ch-{domain}.sock")
     route_endpoints(state.monkeypatch, state.backend)
     state.domain = domain
 
 
-@given(parsers.parse('a registered aggregate handler for domain "{domain}"'))
+@given(parsers.parse('a registered aggregate handler for aggregate "{domain}"'))
 def _given_handler(state: _World, domain: str) -> None:
     state.backend.known_domains = {domain}
 
@@ -118,7 +118,7 @@ def _when_create_endpoint(state: _World) -> None:
     _given_connected(state)
 
 
-@when(parsers.parse('I create a domain client for domain "{domain}"'))
+@when(parsers.parse('I create a domain client for aggregate "{domain}"'))
 def _when_create_for_domain(state: _World, domain: str) -> None:
     assert (
         resolve_ch_endpoint(domain, TransportMode.STANDALONE) == state.backend.endpoint
@@ -176,15 +176,15 @@ def _then_can_query(state: _World) -> None:
 @then("I should be able to send commands")
 def _then_can_send(state: _World) -> None:
     resp = state.send()
-    assert len(resp.events.pages) == 1
+    assert len(resp.accepted.events.pages) == 1
     assert "Handle" in state.backend.rpc_names()
 
 
 @then("I should receive a command response")
 def _then_command_response(state: _World) -> None:
     assert isinstance(state.command, CommandResult), state.command
-    assert len(state.command.events.pages) == 1
-    assert state.command.events.cover.aggregate == state.domain
+    assert len(state.command.accepted.events.pages) == 1
+    assert state.command.accepted.events.cover.aggregate == state.domain
 
 
 @then(parsers.parse("I should receive {n:d} event pages"))

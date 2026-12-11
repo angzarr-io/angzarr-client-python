@@ -28,10 +28,10 @@ def identity_world() -> IdentityWorld:
     return IdentityWorld()
 
 
-@when(parsers.parse('I call compute_root with domain "{domain}" and key "{key}"'))
+@when(parsers.parse('I call compute_root with aggregate "{domain}" and key "{key}"'))
 @when(
     parsers.parse(
-        'I call compute_root with domain "{domain}" and key "{key}" a second time'
+        'I call compute_root with aggregate "{domain}" and key "{key}" a second time'
     )
 )
 def _when_compute_root(identity_world: IdentityWorld, domain: str, key: str) -> None:
@@ -41,7 +41,7 @@ def _when_compute_root(identity_world: IdentityWorld, domain: str, key: str) -> 
         identity_world.error = exc
 
 
-@when(parsers.parse('I call compute_root with domain "{domain}" and key ""'))
+@when(parsers.parse('I call compute_root with aggregate "{domain}" and key ""'))
 def _when_compute_root_empty_key(identity_world: IdentityWorld, domain: str) -> None:
     identity_world.uuids.append(ac.compute_root(domain, ""))
 

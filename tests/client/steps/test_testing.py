@@ -84,12 +84,12 @@ def _given_derived_root(state: _State, name: str) -> None:
     state.derived_root = uuid_for(name)
 
 
-@when(parsers.parse('I call make_cover with domain "{domain}"'))
+@when(parsers.parse('I call make_cover with aggregate "{domain}"'))
 def _when_make_cover(state: _State, domain: str) -> None:
     state.cover = make_cover(domain, state.derived_root)
 
 
-@then(parsers.parse('the cover\'s domain is "{domain}"'))
+@then(parsers.parse('the cover\'s aggregate is "{domain}"'))
 def _then_cover_domain(state: _State, domain: str) -> None:
     assert state.cover is not None
     assert state.cover.aggregate == domain
@@ -100,7 +100,7 @@ def _then_cover_root_matches(state: _State) -> None:
     assert state.cover.root.value == state.derived_root
 
 
-@given(parsers.parse('a cover with domain "{domain}" for that root'))
+@given(parsers.parse('a cover with aggregate "{domain}" for that root'))
 def _given_cover_for_root(state: _State, domain: str) -> None:
     assert state.derived_root is not None
     state.cover = make_cover(domain, state.derived_root)
@@ -113,17 +113,17 @@ def _when_make_event_book(state: _State) -> None:
 
 @then(parsers.parse("the resulting event book has next_sequence equal to {seq:d}"))
 def _then_event_book_next_sequence(state: _State, seq: int) -> None:
-    assert state.event_book.next_sequence == seq
+    assert state.event_book.next_sequence.sequence == seq
 
 
 @given(
     parsers.parse(
-        'a ScenarioContext with domain "{domain}" and root bytes for "{name}"'
+        'a ScenarioContext with aggregate "{domain}" and root bytes for "{name}"'
     )
 )
 def _given_scenario_context(state: _State, domain: str, name: str) -> None:
     ctx = ScenarioContext()
-    ctx.domain = domain
+    ctx.aggregate = domain
     ctx.root = uuid_for(name)
     state.context = ctx
 
@@ -134,9 +134,9 @@ def _when_reset_context(state: _State) -> None:
     state.context.reset()
 
 
-@then("the context's domain is empty")
+@then("the context's aggregate is empty")
 def _then_context_domain_empty(state: _State) -> None:
-    assert state.context.domain == ""
+    assert state.context.aggregate == ""
 
 
 @then("the context's root is empty")

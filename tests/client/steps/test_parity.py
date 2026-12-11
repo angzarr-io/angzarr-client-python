@@ -183,6 +183,7 @@ def _then_host_serves_framework_services() -> None:
         "io.angzarr.component.v1.ComponentService",
         "io.angzarr.component.v1.CommandHandlerService",
         "io.angzarr.component.v1.PolicyService",
+        "io.angzarr.component.v1.ProcessManagerService",
         "io.angzarr.component.v1.ProjectorService",
         "io.angzarr.component.v1.UpcasterService",
     }

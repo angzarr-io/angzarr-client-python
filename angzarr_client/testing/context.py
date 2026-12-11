@@ -20,7 +20,7 @@ class ScenarioContext:
     and rebuilt state across Given/When/Then steps.
 
     Attributes:
-        domain: Current aggregate domain being tested
+        aggregate: Current aggregate being tested
         root: Current aggregate root as bytes
         events: List of packed events (ProtoAny) in history
         result: Last command handler result (event or tuple of events)
@@ -29,7 +29,7 @@ class ScenarioContext:
 
     Example:
         ctx = ScenarioContext()
-        ctx.domain = "my-domain"
+        ctx.aggregate = "my-aggregate"
         ctx.root = uuid_for("entity-1")
 
         # Given a prior event
@@ -46,7 +46,7 @@ class ScenarioContext:
     """
 
     # Current aggregate being tested
-    domain: str = ""
+    aggregate: str = ""
     root: bytes = b""
 
     # Event history (list of ProtoAny)
@@ -73,7 +73,7 @@ class ScenarioContext:
         ]
         return EventBook(
             cover=Cover(
-                aggregate=self.domain,
+                aggregate=self.aggregate,
                 root=UUID(value=self.root),
             ),
             pages=pages,
@@ -85,9 +85,6 @@ class ScenarioContext:
 
         Packs the event message (deriving the type URL from
         ``event_msg.DESCRIPTOR.full_name``) and appends to the event list.
-
-        Audit finding #47: the previous ``type_url_prefix`` arg is dropped —
-        the canonical URL is derived from the message descriptor.
 
         Args:
             event_msg: The protobuf event message to add
@@ -105,7 +102,7 @@ class ScenarioContext:
 
     def reset(self):
         """Reset context to initial state."""
-        self.domain = ""
+        self.aggregate = ""
         self.root = b""
         self.events.clear()
         self.result = None

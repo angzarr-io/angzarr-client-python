@@ -18,7 +18,7 @@ Example usage:
 
     def test_handler_sees_prior_events():
         ctx = ScenarioContext()
-        ctx.domain = "my-domain"
+        ctx.aggregate = "my-aggregate"
         ctx.root = uuid_for("entity-1")
 
         # Build event book with prior events
