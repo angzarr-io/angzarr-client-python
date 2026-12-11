@@ -19,12 +19,13 @@ from google.protobuf import wrappers_pb2
 from grpc_health.v1 import health_pb2, health_pb2_grpc
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from angzarr_client import ComponentHost, ConfigurationError
-from angzarr_client.proto.io.angzarr.component.v1 import command_handler_pb2_grpc
-from angzarr_client.proto.io.angzarr.v1 import types_pb2
+from angzarr_client import ComponentHost, ConfigurationError, describe
+from angzarr_client.proto.io.angzarr.component.v1 import (
+    command_handler_pb2,
+    command_handler_pb2_grpc,
+)
 from angzarr_client.router import (
     AggregateDispatch,
-    ProjectorDispatch,
     Rebuilder,
     Router,
     pack,
@@ -46,8 +47,6 @@ class _World:
     host: ComponentHost | None = None
     address: str = ""
     start_error: Exception | None = None
-    registration_error: Exception | None = None
-    component: AggregateDispatch | None = None
     socket_path: pathlib.Path | None = None
     release: threading.Event = field(default_factory=threading.Event)
     entered: threading.Event = field(default_factory=threading.Event)
@@ -85,16 +84,17 @@ def world(tmp_path, monkeypatch):
 
 
 def _described(dispatch: AggregateDispatch) -> tuple:
-    """``dispatch`` and the descriptor it registers with."""
-    return dispatch, types_pb2.ComponentDescriptor(
-        name=dispatch.name, kind=dispatch.kind, rules_version=TEST_RULES_VERSION
-    )
+    """``dispatch`` and the descriptor it registers with, built as a
+    hand-written component builds it."""
+    return dispatch, describe(dispatch, rules_version=TEST_RULES_VERSION)
 
 
-def _aggregate(world: _World, domain: str, block: bool = False) -> AggregateDispatch:
+def _aggregate(
+    world: _World, domain: str, block: bool = False, name: str | None = None
+) -> AggregateDispatch:
     dispatch = AggregateDispatch(
-        name=f"{domain}-component",
-        domain=domain,
+        name=name or f"{domain}-component",
+        aggregate=domain,
         rebuilder=Rebuilder(wrappers_pb2.Int64Value),
     )
 
@@ -105,25 +105,27 @@ def _aggregate(world: _World, domain: str, block: bool = False) -> AggregateDisp
         if block:
             world.entered.set()
             world.release.wait(timeout=10)
-        book = types_pb2.EventBook()
-        book.pages.add().payload.CopyFrom(pack(wrappers_pb2.Int64Value(value=1)))
-        return book
+        return [wrappers_pb2.Int64Value(value=1)]
 
     dispatch.on_command("google.protobuf.StringValue", handle)
     return dispatch
 
 
-def _command(domain: str, text: str) -> types_pb2.ContextualCommand:
-    cc = types_pb2.ContextualCommand()
-    cc.command.cover.aggregate = domain
-    cc.command.cover.root.value = bytes(16)
-    cc.command.page.command.payload.CopyFrom(pack(wrappers_pb2.StringValue(value=text)))
-    return cc
+def _command(domain: str, text: str) -> command_handler_pb2.HandleRequest:
+    request = command_handler_pb2.HandleRequest()
+    request.command.cover.aggregate = domain
+    request.command.cover.root.value = bytes(16)
+    request.command.page.payload.CopyFrom(pack(wrappers_pb2.StringValue(value=text)))
+    return request
 
 
-def _new_host(world: _World, domain: str, block: bool = False) -> ComponentHost:
+def _new_host(
+    world: _World, domain: str, block: bool = False, name: str | None = None
+) -> ComponentHost:
     world.host = ComponentHost(Router(), rules_version=TEST_RULES_VERSION)
-    world.host.add_aggregate(*_described(_aggregate(world, domain, block=block)))
+    world.host.add_aggregate(
+        *_described(_aggregate(world, domain, block=block, name=name))
+    )
     return world.host
 
 
@@ -152,7 +154,8 @@ def _socket_for(world: _World, feature_path: str) -> pathlib.Path:
 
 @given(
     parsers.parse(
-        'a component host with an aggregate component for domain "{domain}" registered'
+        'a component host with an aggregate component for aggregate "{domain}" '
+        "registered"
     )
 )
 def _host_one(world: _World, domain: str) -> None:
@@ -161,12 +164,22 @@ def _host_one(world: _World, domain: str) -> None:
 
 @given(
     parsers.parse(
-        'a second component, an aggregate for domain "{domain}", registered on the '
-        "same host"
+        'a component host with an aggregate component "{name}" for aggregate '
+        '"{domain}" registered'
     )
 )
-def _second_component(world: _World, domain: str) -> None:
-    world.host.add_aggregate(*_described(_aggregate(world, domain)))
+def _host_named(world: _World, name: str, domain: str) -> None:
+    _new_host(world, domain, name=name)
+
+
+@given(
+    parsers.parse(
+        'a second component, an aggregate component "{name}" for aggregate '
+        '"{domain}", registered on the same host'
+    )
+)
+def _second_component(world: _World, name: str, domain: str) -> None:
+    world.host.add_aggregate(*_described(_aggregate(world, domain, name=name)))
 
 
 @given("a component host with no component registered")
@@ -176,7 +189,8 @@ def _host_none(world: _World) -> None:
 
 @given(
     parsers.parse(
-        'a started component host with an aggregate component for domain "{domain}" registered'
+        "a started component host with an aggregate component for aggregate "
+        '"{domain}" registered'
     )
 )
 def _host_started(world: _World, domain: str) -> None:
@@ -220,54 +234,7 @@ def _app_service(world: _World, name: str) -> None:
     )
 
 
-@given(
-    parsers.parse(
-        'a component host whose aggregate component "{name}" for domain "{domain}" '
-        'reports rules version "{version}"'
-    )
-)
-def _host_reporting(world: _World, name: str, domain: str, version: str) -> None:
-    world.host = ComponentHost(Router(), rules_version=version)
-    world.component = _aggregate(world, domain)
-    world.component.name = name
-
-
-@given("a component host")
-def _host_bare(world: _World) -> None:
-    world.host = ComponentHost(Router(), rules_version=TEST_RULES_VERSION)
-
-
 # --- When ------------------------------------------------------------------
-
-
-@when(
-    parsers.parse('a projector component "{name}" naming no input domain is registered')
-)
-def _register_sourceless_projector(world: _World, name: str) -> None:
-    # A hand-written descriptor: describe() refuses such a table too.
-    dispatch = ProjectorDispatch(name, wrappers_pb2.Int64Value)
-    descriptor = types_pb2.ComponentDescriptor(
-        name=name, kind=dispatch.kind, rules_version=TEST_RULES_VERSION
-    )
-    try:
-        world.host.add_projector(dispatch, descriptor)
-    except ConfigurationError as err:
-        world.registration_error = err
-
-
-@when(
-    parsers.parse(
-        'the component is registered with a descriptor carrying rules version "{version}"'
-    )
-)
-def _register_described(world: _World, version: str) -> None:
-    descriptor = types_pb2.ComponentDescriptor(
-        name=world.component.name, kind=world.component.kind, rules_version=version
-    )
-    try:
-        world.host.add_aggregate(world.component, descriptor)
-    except ConfigurationError as err:
-        world.registration_error = err
 
 
 @when("the host starts on a TCP port")
@@ -314,13 +281,13 @@ def _ch_served(world: _World) -> None:
     resp = command_handler_pb2_grpc.CommandHandlerServiceStub(world.channel()).Handle(
         _command("order", "probe"), timeout=5
     )
-    assert len(resp.events.pages) == 1
+    assert len(resp.accepted.events) == 1
 
 
 @then(
     parsers.re(
-        r'a ContextualCommand for domain "(?P<domain>\w+)"( sent to CommandHandlerService.Handle)? '
-        r"reaches the (?P<component>\w+) component"
+        r'a HandleRequest for aggregate "(?P<domain>\w+)" sent to '
+        r"CommandHandlerService.Handle reaches the (?P<component>\w+) component"
     )
 )
 def _reaches(world: _World, domain: str, component: str) -> None:
@@ -328,7 +295,7 @@ def _reaches(world: _World, domain: str, component: str) -> None:
     resp = command_handler_pb2_grpc.CommandHandlerServiceStub(world.channel()).Handle(
         _command(domain, text), timeout=5
     )
-    assert len(resp.events.pages) == 1
+    assert len(resp.accepted.events) == 1
     assert (component, text) in world.reached
     assert all(d == component for d, t in world.reached if t == text)
 
@@ -382,7 +349,7 @@ def _in_flight_complete(world: _World) -> None:
     assert stopper.is_alive(), "the server stopped while a call was in flight"
     world.release.set()
     resp = call.result(timeout=10)
-    assert len(resp.events.pages) == 1
+    assert len(resp.accepted.events) == 1
     stopper.join(timeout=15)
     assert not stopper.is_alive()
 
@@ -401,60 +368,33 @@ def _app_served(world: _World, name: str) -> None:
     _ch_served(world)
 
 
-@then("starting fails with a configuration error naming both components")
-def _config_error_naming_both(world: _World) -> None:
+@then(parsers.parse("starting fails with reason {reason}"))
+def _start_refused(world: _World, reason: str) -> None:
     assert isinstance(world.start_error, ConfigurationError)
-    assert world.start_error.code == "ANGZARR_REASON_DUPLICATE_COMPONENT"
-    assert world.start_error.details == {
-        "registered": "order-component",
-        "refused": "payment-component",
-    }
+    assert world.start_error.code == reason
+    assert not world.start_error.details
 
 
 @then(
     parsers.parse(
-        'the registration fails with reason {reason}, component "{component}", '
-        'described "{described}" and reported "{reported}"'
+        'starting fails with reason {reason}, registered "{registered}" and '
+        'refused "{refused}"'
     )
 )
-def _registration_refused(
-    world: _World, reason: str, component: str, described: str, reported: str
+def _start_refused_naming(
+    world: _World, reason: str, registered: str, refused: str
 ) -> None:
-    assert isinstance(world.registration_error, ConfigurationError)
-    assert world.registration_error.code == reason
-    assert world.registration_error.details == {
-        "component": component,
-        "described": described,
-        "reported": reported,
+    # A host serves one component: the first registered is kept, the
+    # second refused, both named.
+    assert isinstance(world.start_error, ConfigurationError)
+    assert world.start_error.code == reason
+    assert dict(world.start_error.details) == {
+        "registered": registered,
+        "refused": refused,
     }
-
-
-@then(
-    parsers.parse(
-        'the registration fails with reason {reason} and component "{component}"'
-    )
-)
-def _registration_refused_naming(world: _World, reason: str, component: str) -> None:
-    assert isinstance(world.registration_error, ConfigurationError)
-    assert world.registration_error.code == reason
-    assert world.registration_error.details == {"component": component}
-
-
-@then("no component is registered")
-def _none_registered(world: _World) -> None:
-    assert world.host.descriptor is None
-    with pytest.raises(ConfigurationError) as info:
-        world.host.start("127.0.0.1:0")
-    assert info.value.code == "ANGZARR_REASON_NO_COMPONENTS_REGISTERED"
 
 
 @then("no service is served")
 def _nothing_served(world: _World) -> None:
     assert world.address == ""
     assert world.host.health_status() is None
-
-
-@then("starting fails with a configuration error")
-def _config_error(world: _World) -> None:
-    assert isinstance(world.start_error, ConfigurationError)
-    assert world.start_error.code == "ANGZARR_REASON_NO_COMPONENTS_REGISTERED"
