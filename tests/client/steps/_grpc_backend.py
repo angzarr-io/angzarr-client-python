@@ -31,6 +31,7 @@ from angzarr_client._pb import (
     EventPage,
 )
 from angzarr_client.proto.io.angzarr.transport.distributed.v1 import (
+    command_handler_pb2,
     command_handler_pb2_grpc,
     query_pb2_grpc,
 )
@@ -76,7 +77,7 @@ class _CommandHandlerCoordinator(
         book = EventBook(cover=request.cover)
         if request.HasField("page"):
             book.pages.append(EventPage())
-        return CommandResult(events=book)
+        return CommandResult(accepted=command_handler_pb2.Accepted(events=book))
 
 
 class GrpcBackend:

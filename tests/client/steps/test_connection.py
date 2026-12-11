@@ -33,7 +33,6 @@ import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 
 from angzarr_client._pb import (
-    Command,
     CommandBook,
     CommandPage,
     Cover,
@@ -176,11 +175,11 @@ def query_ok(client: QueryClient) -> EventBook:
 def command_ok(client: CommandHandlerClient) -> None:
     command = CommandBook(
         cover=Cover(aggregate=DOMAIN),
-        page=CommandPage(command=Command(), correlation_id=uuid_to_proto(uuid.uuid4())),
+        page=CommandPage(correlation_id=uuid_to_proto(uuid.uuid4())),
     )
     resp = client.handle(command, timeout=RPC_TIMEOUT_S)
-    assert resp.events.cover.aggregate == DOMAIN
-    assert len(resp.events.pages) == 1
+    assert resp.accepted.events.cover.aggregate == DOMAIN
+    assert len(resp.accepted.events.pages) == 1
 
 
 @pytest.fixture
