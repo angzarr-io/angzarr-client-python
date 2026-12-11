@@ -1,13 +1,12 @@
-"""Step defs for features/client/event_decoding.feature.
+"""Step defs for parity/client/event_decoding.feature.
 
 Calls the real `angzarr_client.helpers` decoding functions
 (`decode_event`, `try_unpack`, `type_matches`, `type_url_matches`,
-`full_type_url_for`) on real `EventPage` + `Any` proto messages.
+`full_type_url_for`) on real `EventPage` + `Any` proto messages, and the
+router's projector for what business code is handed.
 
-Previously this file used a hand-rolled `_MockEvent` simulation
-(PARITY_AUDIT.md plan item P1.12.c). The cucumber scenarios reference
-"OrderCreated" / "ItemAdded" / etc. as conceptual event types — the
-test substitutes `google.protobuf.wrappers_pb2.StringValue` as a
+The scenarios reference "OrderCreated" / "ItemAdded" / etc. as conceptual
+event types; the test substitutes `google.protobuf.wrappers_pb2.StringValue` as a
 concrete proto so encoding / Any.Pack / Unpack actually run. Whether
 type_url matches reflects how the real production code handles
 suffix-vs-fully-qualified matching — that's where divergences surface.
@@ -27,8 +26,10 @@ from pytest_bdd import given, parsers, scenarios, then, when
 
 from angzarr_client._pb import (
     CommandResult,
+    Cover,
     EventBook,
     EventPage,
+    Sequence,
 )
 from angzarr_client.helpers import (
     decode_event,
@@ -38,6 +39,9 @@ from angzarr_client.helpers import (
     type_name_from_url,
     unpack,
 )
+from angzarr_client.proto.io.angzarr.component.v1 import projector_pb2
+from angzarr_client.proto.io.angzarr.v1 import types_pb2
+from angzarr_client.router import ProjectorDispatch
 
 scenarios("parity/client/event_decoding.feature")
 
@@ -63,7 +67,7 @@ def _make_event_page(
     has_timestamp: bool = True,
 ) -> EventPage:
     """Build a real EventPage with the requested payload variant."""
-    page = EventPage(sequence=sequence)
+    page = EventPage(sequence=Sequence(sequence=sequence))
     if has_timestamp:
         ts = Timestamp()
         ts.GetCurrentTime()
@@ -78,8 +82,8 @@ def _make_event_page(
             any_msg.value = msg.SerializeToString()
         else:
             any_msg.value = value
-        page.payload.CopyFrom(any_msg)
-    # payload_variant == "none" → leave the payload unset
+        page.event.CopyFrom(any_msg)
+    # payload_variant == "none" → leave the body unset
 
     return page
 
@@ -110,17 +114,82 @@ def _given_stored_page(state: _State) -> None:
     state.current_event = _make_event_page()
 
 
-@then("event.payload should be a google.protobuf.Any")
-def _then_payload_is_any(state: _State) -> None:
-    assert state.current_event.HasField("payload")
-    assert isinstance(state.current_event.payload, ProtoAny)
+@given("an EventPage holding an aggregate event")
+@given("an EventPage of an aggregate event read from the event store")
+def _given_aggregate_event_page(state: _State) -> None:
+    state.current_event = _make_event_page()
+
+
+@then("the page's body should be the event arm")
+def _then_body_is_event_arm(state: _State) -> None:
+    assert state.current_event.WhichOneof("body") == "event"
+
+
+@then("the page's event arm should be a google.protobuf.Any")
+def _then_event_is_any(state: _State) -> None:
+    assert state.current_event.WhichOneof("body") == "event"
+    assert isinstance(state.current_event.event, ProtoAny)
 
 
 @then("the page should offer no payload reference")
 def _then_no_payload_reference(state: _State) -> None:
+    # A claim-check reference is resolved before a client sees the page:
+    # no field of the page can carry one, and the event is a plain Any.
     fields = {f.name for f in EventPage.DESCRIPTOR.fields}
     assert not any("reference" in name for name in fields), fields
-    assert state.current_event.payload.DESCRIPTOR.full_name == "google.protobuf.Any"
+    assert state.current_event.event.DESCRIPTOR.full_name == "google.protobuf.Any"
+
+
+@given(
+    "a stream whose pages are an EditionCreated in the meta_event arm, "
+    "then an OrderCreated in the event arm"
+)
+def _given_meta_then_event(state: _State) -> None:
+    meta = EventPage(sequence=Sequence(sequence=0))
+    meta.meta_event.created.SetInParent()
+    order = EventPage(sequence=Sequence(sequence=1))
+    order.event.CopyFrom(pack_order_created())
+    state.events_list = [meta, order]
+
+
+def pack_order_created() -> ProtoAny:
+    """An ``orders.OrderCreated`` event, packed."""
+    from angzarr_client.router import pack
+
+    return pack(_message_class("orders", "OrderCreated")())
+
+
+@when("the client library hands the stream's events to business code")
+def _when_library_hands_events(state: _State) -> None:
+    """A projector reading OrderCreated folds the stream through the
+    router: business code is whatever the library calls, so each call is
+    what it was handed."""
+    handed: list = []
+    projector = (
+        ProjectorDispatch("projector-orders-seen", types_pb2.Cover)
+        .for_aggregates("orders")
+        .on_event(
+            "orders.OrderCreated", lambda _proj, event, _ctx: handed.append(event)
+        )
+    )
+    book = EventBook(cover=Cover(aggregate="orders"), pages=state.events_list)
+    projector.project(projector_pb2.ProjectRequest(events=book))
+    state.decoded_msg = handed
+
+
+@then("business code is handed the OrderCreated only")
+def _then_handed_order_created_only(state: _State) -> None:
+    handed = state.decoded_msg
+    # The router hands an applier the event's Any: one call, the OrderCreated.
+    assert [event.type_url for event in handed] == ["/orders.OrderCreated"]
+
+
+@then("decoding the EditionCreated page as OrderCreated should return None/null")
+def _then_meta_page_decodes_to_none(state: _State) -> None:
+    meta = state.events_list[0]
+    assert meta.WhichOneof("body") == "meta_event"
+    cls = _message_class("orders", "OrderCreated")
+    assert decode_event(meta, "orders.OrderCreated", cls) is None
 
 
 @given(parsers.parse('an event with type_url "{type_url}"'))
@@ -132,7 +201,7 @@ def _given_event_with_type_url(state: _State, type_url: str) -> None:
 def _given_valid_bytes(state: _State) -> None:
     # Already encoded by _make_event_page's default StringValue payload.
     assert state.current_event is not None
-    assert state.current_event.payload.value
+    assert state.current_event.event.value
 
 
 @given(parsers.parse("an EventPage at sequence {seq:d}"))
@@ -180,7 +249,7 @@ def _given_corrupted_payload(state: _State) -> None:
     state.current_event = _make_event_page(value=_CORRUPTED_BYTES)
 
 
-@given("an EventPage with payload = None")
+@given("an EventPage whose body is unset")
 def _given_event_page_no_payload(state: _State) -> None:
     state.current_event = _make_event_page(payload_variant="none")
 
@@ -198,19 +267,27 @@ def _given_decode_event_function(state: _State) -> None:
     state.current_event = _make_event_page()
 
 
-@given("a CommandResult with events")
-def _given_command_response_with_events(state: _State) -> None:
+@given(
+    parsers.parse(
+        "an accepted answer whose events book holds {count:d} pages "
+        "and whose delivery is {delivery}"
+    )
+)
+@given(
+    parsers.parse(
+        "an accepted answer whose events book holds no pages "
+        "and whose delivery is {delivery}"
+    )
+)
+def _given_accepted_answer(state: _State, delivery: str, count: int = 0) -> None:
     response = CommandResult()
-    book = EventBook()
-    book.pages.append(_make_event_page(sequence=0, type_url=_MSG_TYPE_URL))
-    book.pages.append(_make_event_page(sequence=1, type_url=_MSG_TYPE_URL))
-    response.events.CopyFrom(book)
+    response.accepted.delivery = types_pb2.DeliveryOutcome.Value(delivery)
+    response.accepted.events.SetInParent()
+    for i in range(count):
+        response.accepted.events.pages.append(
+            _make_event_page(sequence=i, type_url=_MSG_TYPE_URL)
+        )
     state.command_response = response
-
-
-@given("a CommandResult with no events")
-def _given_command_response_no_events(state: _State) -> None:
-    state.command_response = CommandResult()
 
 
 @given(parsers.parse('{count:d} events all of type "{event_type}"'))
@@ -258,14 +335,14 @@ def _when_pack(state: _State, name: str, package: str) -> None:
     from angzarr_client.router import pack
 
     page = EventPage()
-    page.payload.CopyFrom(pack(_message_class(package, name)()))
+    page.event.CopyFrom(pack(_message_class(package, name)()))
     state.current_event = page
 
 
 @then(parsers.parse('the event\'s type_url is "{type_url}"'))
 def _then_type_url_is(state: _State, type_url: str) -> None:
     assert state.current_event is not None
-    assert state.current_event.payload.type_url == type_url
+    assert state.current_event.event.type_url == type_url
 
 
 @when("I decode the event as OrderCreated")
@@ -319,14 +396,14 @@ def _when_match_against(state: _State, pattern: str) -> None:
 
     if state.current_event is None and state.events_list:
         state.events_list = [
-            e for e in state.events_list if _matches(e.payload.type_url, pattern)
+            e for e in state.events_list if _matches(e.event.type_url, pattern)
         ]
         state.match_result = bool(state.events_list)
         return
 
     if state.current_event is None:
         return
-    state.match_result = _matches(state.current_event.payload.type_url, pattern)
+    state.match_result = _matches(state.current_event.event.type_url, pattern)
 
 
 @when(parsers.parse('I match against suffix "{suffix}"'))
@@ -334,7 +411,7 @@ def _when_match_suffix(state: _State, suffix: str) -> None:
     """Suffix match — production's `type_name_from_url` extracts the
     suffix; we then check string equality."""
     assert state.current_event is not None
-    extracted = type_name_from_url(state.current_event.payload.type_url)
+    extracted = type_name_from_url(state.current_event.event.type_url)
     state.match_result = extracted == suffix or extracted.endswith("." + suffix)
 
 
@@ -342,7 +419,7 @@ def _when_match_suffix(state: _State, suffix: str) -> None:
 def _when_decode_payload_bytes(state: _State) -> None:
     assert state.current_event is not None
     try:
-        state.decoded_msg = unpack(state.current_event.payload, _MSG_CLASS)
+        state.decoded_msg = unpack(state.current_event.event, _MSG_CLASS)
     except Exception as e:  # noqa: BLE001
         state.last_error = e
 
@@ -350,7 +427,7 @@ def _when_decode_payload_bytes(state: _State) -> None:
 @when("I decode the payload")
 def _when_decode_payload(state: _State) -> None:
     assert state.current_event is not None
-    state.decoded_msg = try_unpack(state.current_event.payload, _MSG_CLASS)
+    state.decoded_msg = try_unpack(state.current_event.event, _MSG_CLASS)
 
 
 @when("I attempt to decode")
@@ -376,7 +453,7 @@ def _when_attempt_decode(state: _State) -> None:
 @when("I decode")
 def _when_decode(state: _State) -> None:
     assert state.current_event is not None
-    state.decoded_msg = try_unpack(state.current_event.payload, _MSG_CLASS)
+    state.decoded_msg = try_unpack(state.current_event.event, _MSG_CLASS)
 
 
 @when(parsers.parse('I call decode_event(event, "{full_type_name}")'))
@@ -399,7 +476,7 @@ def _when_events_from_response(state: _State) -> None:
 def _when_decode_each(state: _State, event_type: str) -> None:
     decoded = []
     for evt in state.events_list:
-        msg = try_unpack(evt.payload, _MSG_CLASS)
+        msg = try_unpack(evt.event, _MSG_CLASS)
         if msg is not None:
             decoded.append(msg)
     state.decoded_msg = decoded
@@ -410,7 +487,7 @@ def _when_decode_by_type(state: _State) -> None:
     """Group events by their type_url's extracted name."""
     grouped: dict[str, list] = {}
     for evt in state.events_list:
-        type_name = type_name_from_url(evt.payload.type_url).rsplit(".", 1)[-1]
+        type_name = type_name_from_url(evt.event.type_url).rsplit(".", 1)[-1]
         grouped.setdefault(type_name, []).append(evt)
     state.decoded_msg = grouped  # type: ignore[assignment]
 
@@ -420,7 +497,7 @@ def _when_filter_for_type(state: _State, event_type: str) -> None:
     state.events_list = [
         e
         for e in state.events_list
-        if type_name_from_url(e.payload.type_url).rsplit(".", 1)[-1] == event_type
+        if type_name_from_url(e.event.type_url).rsplit(".", 1)[-1] == event_type
     ]
 
 
@@ -470,10 +547,10 @@ def _then_no_error_raised(state: _State) -> None:
 @then(parsers.parse("event.sequence should be {seq:d}"))
 def _then_event_sequence(state: _State, seq: int) -> None:
     assert state.current_event is not None
-    assert state.current_event.sequence == seq
+    assert state.current_event.sequence.sequence == seq
 
 
-@then("event.created_at should be a valid timestamp")
+@then("event.meta.recorded_at should be a valid timestamp")
 def _then_created_at_valid(state: _State) -> None:
     assert state.current_event is not None
     assert state.current_event.meta.HasField("recorded_at")
@@ -488,16 +565,10 @@ def _then_timestamp_parseable(state: _State) -> None:
     state.current_event.meta.recorded_at.ToJsonString()
 
 
-@then("event.payload should be Event variant")
-def _then_payload_event_variant(state: _State) -> None:
-    assert state.current_event is not None
-    assert state.current_event.HasField("payload")
-
-
-@then("the Event should contain the Any wrapper")
+@then("the event arm should contain the Any wrapper")
 def _then_event_contains_any(state: _State) -> None:
     assert state.current_event is not None
-    assert state.current_event.payload.type_url
+    assert state.current_event.event.type_url
     # value can legitimately be empty for an empty proto; skip length check.
 
 
@@ -516,7 +587,7 @@ def _then_only_v1_matches(state: _State) -> None:
     # After _when_match_against filtered, events_list should hold only
     # the matching one(s).
     assert len(state.events_list) == 1
-    assert "v1" in state.events_list[0].payload.type_url
+    assert "v1" in state.events_list[0].event.type_url
 
 
 @then("the protobuf message should deserialize correctly")
@@ -589,11 +660,12 @@ def _then_if_type_mismatch(state: _State) -> None:
     assert result is None
 
 
-@then("I should get a slice/list of EventPages")
-def _then_get_list_of_pages(state: _State) -> None:
-    assert state.events_list is not None
+@then(parsers.parse("I should get a slice/list of the book's {count:d} EventPages"))
+def _then_get_list_of_pages(state: _State, count: int) -> None:
     assert isinstance(state.events_list, list)
     assert all(isinstance(e, EventPage) for e in state.events_list)
+    assert state.events_list == list(state.command_response.accepted.events.pages)
+    assert len(state.events_list) == count
 
 
 @then("I should get an empty slice/list")
@@ -643,4 +715,4 @@ def _then_should_get_n_events(state: _State, count: int) -> None:
 @then("both should be ItemAdded type")
 def _then_both_item_added(state: _State) -> None:
     for evt in state.events_list:
-        assert "ItemAdded" in evt.payload.type_url
+        assert "ItemAdded" in evt.event.type_url
