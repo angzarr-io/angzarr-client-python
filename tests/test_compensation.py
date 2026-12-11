@@ -64,7 +64,7 @@ def test_a_reply_is_undone_only_once_rolled_back_and_only_for_its_step():
     reserved = c.StockReserved()
     assert order().reply(failed, reserved) == [reserved, "release-due"]
     # No step is recorded by it: the reply alone.
-    unrelated = c.RefundDue()
+    unrelated = c.AddressUndeliverable()
     assert order().reply(failed, unrelated) == [unrelated]
 
 
@@ -90,14 +90,14 @@ def test_registering_warns_of_each_undo_that_becomes_a_command_and_logs_it(caplo
             order()
             .step(
                 "ship",
-                completed_by=c.RefundDue,
+                completed_by=c.AddressUndeliverable,
                 undoes=c.RestockItems,
                 recorded=lambda s: None,
                 undo=lambda _: None,
             )
             .step(
                 "ship again",
-                completed_by=c.RefundDue,
+                completed_by=c.AddressUndeliverable,
                 undoes=c.RestockItems,
                 recorded=lambda s: None,
                 undo=lambda _: None,
@@ -119,7 +119,7 @@ def test_an_undo_to_a_message_no_command_entry_declares_is_not_warned_of():
     # ShipmentFailed has no (command) entry: nothing declares it refusable.
     lone = order().step(
         "lone",
-        completed_by=c.RefundDue,
+        completed_by=c.AddressUndeliverable,
         undoes=c.ShipmentFailed.DESCRIPTOR,
         recorded=lambda s: None,
         undo=lambda _: None,

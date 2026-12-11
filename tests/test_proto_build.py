@@ -43,7 +43,9 @@ def test_generated_protos_import_under_the_package(tmp_path):
     } <= names
     assert not any(name.startswith("io/angzarr/status") for name in names)
     assert not any(name.startswith("io/angzarr/router") for name in names)
-    text = (tmp_path / "proto" / "io/angzarr/v1/command_handler_pb2.py").read_text()
+    text = (
+        tmp_path / "proto" / "io/angzarr/component/v1/command_handler_pb2.py"
+    ).read_text()
     assert "from angzarr_client.proto.io.angzarr.v1 import types_pb2" in text
     assert re.search(r"^from io\.", text, re.MULTILINE) is None
 
@@ -122,12 +124,12 @@ def test_each_transport_has_its_own_reason_args_and_catalog(tmp_path):
     for package, key, args in (
         (
             "io/angzarr/transport/embedded/v1",
-            "HOST_REASON_HANDSHAKE_MALFORMED",
-            ("line",),
+            "EMBEDDED_REASON_CHILD_EXIT_STATUS",
+            ("component", "exit_code"),
         ),
         (
             "io/angzarr/transport/distributed/v1",
-            "COORDINATOR_REASON_PAYLOAD_UNAVAILABLE",
+            "DISTRIBUTED_REASON_PAYLOAD_UNAVAILABLE",
             ("uri", "cause"),
         ),
     ):
@@ -135,8 +137,8 @@ def test_each_transport_has_its_own_reason_args_and_catalog(tmp_path):
         namespace = runpy.run_path(str(tmp_path / "proto" / package / "reason_args.py"))
         assert namespace["ARGS"][key] == args
     core = runpy.run_path(str(tmp_path / "proto" / "io/angzarr/v1/reason_args.py"))
-    assert "HOST_REASON_HANDSHAKE_MALFORMED" not in core["ARGS"]
-    assert "HOST_REASON_PROJECTOR_NO_INPUT_DOMAIN" in core["ARGS"]
+    assert "EMBEDDED_REASON_CHILD_EXIT_STATUS" not in core["ARGS"]
+    assert "ANGZARR_REASON_NO_INPUT_AGGREGATE" in core["ARGS"]
 
 
 def test_each_keys_status_is_generated_beside_its_args(tmp_path):
@@ -147,16 +149,18 @@ def test_each_keys_status_is_generated_beside_its_args(tmp_path):
     core = runpy.run_path(str(tmp_path / "proto" / "io/angzarr/v1/reason_args.py"))
     assert core["STATUSES"]["ANGZARR_REASON_PERSISTED_EVENT_CORRUPT"] == 15
     assert core["STATUSES"]["ANGZARR_REASON_NO_COMPONENT_OF_KIND"] == 12
-    assert core["STATUSES"]["COORDINATOR_REASON_EDITION_NOT_FORKED"] == 9
-    assert core["STATUSES"]["COORDINATOR_REASON_MISSING_RULES_VERSION"] is None
+    assert core["STATUSES"]["ANGZARR_REASON_EDITION_NOT_FORKED"] == 9
+    assert core["STATUSES"]["ANGZARR_REASON_MISSING_RULES_VERSION"] is None
     assert set(core["STATUSES"]) == set(core["ARGS"])
     embedded = runpy.run_path(
         str(tmp_path / "proto" / "io/angzarr/transport/embedded/v1/reason_args.py")
     )
-    assert embedded["STATUSES"]["HOST_REASON_PROBE_INPUT"] == 3
+    assert embedded["STATUSES"]["EMBEDDED_REASON_PROBE_INPUT"] == 3
 
 
-def test_a_live_key_without_its_status_fails_the_build():
+def test_a_live_key_without_its_surface_fails_the_build():
+    # A key's (reason) option names the surface it travels on (a status, or
+    # readiness); one naming none cannot be generated.
     from google.protobuf import descriptor_pb2
 
     from angzarr_client.proto.io.angzarr.v1 import reasons_pb2
@@ -167,6 +171,6 @@ def test_a_live_key_without_its_status_fails_the_build():
     live = enum.value.add(name="ANGZARR_REASON_LIVE", number=1)
     live.options.Extensions[reasons_pb2.reason].args.append("limit")
     with pytest.raises(
-        proto_build.ProtoBuildError, match="ANGZARR_REASON_LIVE declares no status"
+        proto_build.ProtoBuildError, match="ANGZARR_REASON_LIVE declares no surface"
     ):
         proto_build._package_args(file, ("AngzarrReason",), reasons_pb2.reason)
