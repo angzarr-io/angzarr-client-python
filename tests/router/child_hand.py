@@ -1,7 +1,7 @@
 """A child process for tests/router/test_hand_child.py: one component
-written by hand (a dispatch table from tests/router/hand.py and
-a descriptor from :func:`angzarr_client.describe`, no generated code or hex)
-under :func:`angzarr_client.child.run_child`.
+written by hand (a dispatch table from tests/router/hand.py and a descriptor
+from :func:`angzarr_client.describe`, no generated code) under
+:func:`angzarr_client.child.run_child`.
 
 Run as ``python -m tests.router.child_hand <kind>`` from the repository root,
 ``<kind>`` one of aggregate, policy, process_manager, projector.
@@ -15,22 +15,19 @@ from angzarr_client import ComponentHost, configure_logging, describe
 from angzarr_client.child import run_child
 
 from .contract import TEST_RULES_VERSION, counter_aggregate
-from .gen import order_pb2
-from .hand import fulfilment, reserving, totals
+from .hand import fulfilment, fulfilment_declares, reserving, totals
 
 
 def host(kind: str) -> ComponentHost:
     """The host of the hand-written component of ``kind``."""
-    starting = {"process_manager": [order_pb2.StartFulfillment]}
     table = {
         "aggregate": lambda: counter_aggregate([]),
         "policy": reserving,
         "process_manager": fulfilment,
         "projector": totals,
     }[kind]()
-    descriptor = describe(
-        table, rules_version=TEST_RULES_VERSION, starting_types=starting.get(kind, ())
-    )
+    declares = fulfilment_declares() if kind == "process_manager" else None
+    descriptor = describe(table, rules_version=TEST_RULES_VERSION, declares=declares)
     host = ComponentHost(rules_version=TEST_RULES_VERSION)
     return getattr(host, f"add_{kind}")(table, descriptor)
 
