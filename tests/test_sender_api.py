@@ -1,19 +1,19 @@
-"""Command senders: Handling (expected_sequence, conflict_resolution) on the
-built command, and the command mode chosen by which method sends it — one
+"""Command senders: a client's Handling (its expected sequence only;
+decision 14.92) on the built command, and the command mode chosen by which method sends it — one
 per CommandHandlerCoordinatorService RPC (command_handler.proto, the
 command_modes region; aggregate_client.feature C-0197, C-0198):
 
 - ``handle_async`` / ``execute_async``: ASYNC, fire and forget (None);
 - ``handle`` / ``execute``: DECISION, the decision (CommandResult);
 - ``handle_sync`` / ``execute_sync``: SIMPLE, the decision plus the
-  synchronous projectors' results (CommandResult.outcome).
+  synchronous projectors' results (CommandSyncResult's projections).
 """
 
 from __future__ import annotations
 
 import uuid
 
-from angzarr_client import CommandHandlerClient, ConflictResolution
+from angzarr_client import CommandHandlerClient
 from angzarr_client.proto.io.angzarr.transport.distributed.v1 import (
     command_handler_pb2,
 )
@@ -33,10 +33,11 @@ class _Coordinator:
         self.calls.append((rpc, book))
         if rpc == "HandleAsync":
             return None
-        response = command_handler_pb2.CommandResult()
         if rpc == "HandleSync":
-            response.outcome.projections.add(projector="orders-view")
-        return response
+            response = command_handler_pb2.CommandSyncResult()
+            response.accepted.projections.add(projector="orders-view")
+            return response
+        return command_handler_pb2.CommandResult()
 
     def Handle(self, book, **kw):
         return self._answer("Handle", book, **kw)
@@ -55,8 +56,8 @@ def _client() -> tuple[CommandHandlerClient, _Coordinator]:
 
 def _book() -> types_pb2.CommandBook:
     book = types_pb2.CommandBook()
-    book.cover.domain = "orders"
-    book.page.command.payload.type_url = "/orders.v1.AddItem"
+    book.cover.aggregate = "orders"
+    book.page.payload.type_url = "/orders.v1.AddItem"
     return book
 
 
@@ -73,7 +74,7 @@ def test_c0198_waiting_for_projectors_returns_their_projections():
     client, coordinator = _client()
     response = client.handle_sync(_book())
     assert [rpc for rpc, _ in coordinator.calls] == ["HandleSync"]
-    assert [p.projector for p in response.outcome.projections] == ["orders-view"]
+    assert [p.projector for p in response.accepted.projections] == ["orders-view"]
 
 
 def test_handle_waits_for_the_decision():
@@ -100,7 +101,7 @@ def test_the_builder_executes_in_each_mode():
         "Handle",
         "HandleSync",
     ]
-    assert [p.projector for p in sync.outcome.projections] == ["orders-view"]
+    assert [p.projector for p in sync.accepted.projections] == ["orders-view"]
 
 
 def test_every_mode_carries_the_correlation_header():
@@ -125,26 +126,24 @@ def test_every_mode_carries_the_correlation_header():
 # --- Handling on the sent command ---
 
 
-def test_the_builder_sets_the_expected_sequence_and_conflict_resolution():
+def test_the_builder_sets_the_expected_sequence_on_a_clients_handling():
+    # A command's conflict mode is its own (its (command) option; decision
+    # 14.122): a client states only the head it decided against.
     client, _ = _client()
     book = (
         client.command("orders", _ROOT)
         .with_type_url("/orders.v1.AddItem")
         .with_payload(b"")
         .with_expected_sequence(3)
-        .with_conflict_resolution(ConflictResolution.CONFLICT_RESOLUTION_COMMUTATIVE)
         .build()
     )
-    assert book.handling.HasField("expected_sequence")
-    assert book.handling.expected_sequence == 3
-    assert book.handling.conflict_resolution == (
-        types_pb2.ConflictResolution.CONFLICT_RESOLUTION_COMMUTATIVE
-    )
+    handling = book.page.client.handling
+    assert handling.expected_sequence == types_pb2.Sequence(sequence=3)
 
 
 def test_an_expected_sequence_of_zero_is_sent_as_set():
     # expected_sequence is optional on the wire: 0 means "a new stream",
-    # absent means "stamp the head" (types.proto, Handling).
+    # absent means "decided on the current state" (types.proto, Handling).
     client, _ = _client()
     book = (
         client.command("orders", _ROOT)
@@ -153,12 +152,13 @@ def test_an_expected_sequence_of_zero_is_sent_as_set():
         .with_expected_sequence(0)
         .build()
     )
-    assert book.handling.HasField("expected_sequence")
+    assert book.page.client.handling.HasField("expected_sequence")
 
 
 def test_a_command_built_without_handling_leaves_it_to_the_coordinator():
-    # The behaviour the proposal keeps: no Handling field is sent unless the
-    # sender sets one, so the coordinator stamps and configures it.
+    # No expected sequence is sent unless the sender sets one (decision
+    # 14.94): the command is decided on the current state. The command is
+    # still a client's (its provenance arm, decision 14.119).
     client, _ = _client()
     book = (
         client.command("orders", _ROOT)
@@ -166,7 +166,8 @@ def test_a_command_built_without_handling_leaves_it_to_the_coordinator():
         .with_payload(b"")
         .build()
     )
-    assert not book.HasField("handling")
+    assert book.page.WhichOneof("provenance") == "client"
+    assert not book.page.client.handling.HasField("expected_sequence")
 
 
 def test_the_domain_client_sends_in_each_mode():
@@ -183,4 +184,4 @@ def test_the_domain_client_sends_in_each_mode():
         "Handle",
         "HandleSync",
     ]
-    assert [p.projector for p in sync.outcome.projections] == ["orders-view"]
+    assert [p.projector for p in sync.accepted.projections] == ["orders-view"]
