@@ -21,9 +21,9 @@ every answer reports) and one arm of its ``kind`` oneof:
   ``(root)`` field), and EVERY one of its events, each once (those it folds
   and those its commands and facts emit), each with its ``commutes_with``;
 - ``process_manager``: its ``aggregate``, its ``state``, its
-  ``input_aggregates`` (the aggregates of the events it names), its
-  ``starting_types``, its ``sends`` and its own ``events`` (those it
-  folds);
+  ``input_aggregates`` and ``sends`` (given to :func:`describe`: a process
+  manager's table holds neither), its ``starting_types`` and its own
+  ``events`` (those it folds);
 - ``policy``: its ``input_aggregates``, its one ``output_aggregate`` and its
   ``sends``;
 - ``projector``: its ``input_aggregates``, each named (no wildcard
@@ -168,6 +168,8 @@ def describe(
     rules_version: str | None = None,
     state_type=None,
     starting_types: Iterable = (),
+    input_aggregates: Iterable[str] = (),
+    sends: Iterable = (),
 ) -> types_pb2.ComponentDescriptor:
     """The ``ComponentDescriptor`` of ``dispatch``'s component (the module
     docstring says field by field).
@@ -179,6 +181,10 @@ def describe(
     - ``starting_types`` (a process manager): the event types that may start
       an instance, as message classes or full names (a type URL is cut to
       its name).
+    - ``input_aggregates`` (a process manager): the aggregates whose events
+      it reads.
+    - ``sends`` (a process manager): the commands and facts it sends, as
+      message classes or full names (decision 14.126).
 
     A table of no component kind raises ``TypeError``.
     """
@@ -198,9 +204,9 @@ def describe(
             types_pb2.ProcessManagerDescriptor(
                 aggregate=dispatch.aggregate,
                 state=_state(dispatch, state_type),
-                input_aggregates=dispatch.input_aggregates,
+                input_aggregates=list(input_aggregates),
                 starting_types=[_full_name(t) for t in starting_types],
-                sends=dispatch.sends,
+                sends=[_full_name(t) for t in sends],
                 events=sorted(dispatch.rebuilder.appliers),
             )
         )

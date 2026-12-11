@@ -86,34 +86,24 @@ class ProcessManagerDispatch:
     """One process manager's dispatch table: its name, the aggregate of its
     own stream, its state's rebuilder, its event handlers by fully-qualified
     type (of any of its source aggregates), its one refusal callback and the
-    build version it reports."""
+    build version it reports. What it reads and sends (its descriptor's
+    ``input_aggregates`` and ``sends``) is its descriptor's, not the
+    table's: generated, or given to :func:`angzarr_client.describe`."""
 
     name: str
     aggregate: str
     rebuilder: Rebuilder
     events: dict[str, PmEventThunk] = field(default_factory=dict)
-    input_aggregates: list[str] = field(default_factory=list)
-    sends: list[str] = field(default_factory=list)
     refused: PmRefusalThunk | None = None
     rules_version: str = ""
 
     kind = types_pb2.COMPONENT_KIND_PROCESS_MANAGER
 
-    def on_event(
-        self, aggregate: str, full_name: str, thunk: PmEventThunk
-    ) -> ProcessManagerDispatch:
+    def on_event(self, full_name: str, thunk: PmEventThunk) -> ProcessManagerDispatch:
         """Register the reaction ``(event, state, PageContext)`` to an event
-        type that ``aggregate`` records, which makes ``aggregate`` one of its
-        sources: it answers a :class:`Reaction`."""
-        if aggregate not in self.input_aggregates:
-            self.input_aggregates.append(aggregate)
+        type of any of its source aggregates: it answers a
+        :class:`Reaction`."""
         self.events[full_name] = thunk
-        return self
-
-    def sending(self, *full_names: str) -> ProcessManagerDispatch:
-        """Declare commands and facts it sends, by full name: its
-        descriptor's ``sends`` (decision 14.126)."""
-        self.sends.extend(full_names)
         return self
 
     def on_refused(self, thunk: PmRefusalThunk) -> ProcessManagerDispatch:

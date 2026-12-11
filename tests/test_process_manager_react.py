@@ -91,9 +91,8 @@ def _fulfillment(seen: list | None = None) -> ProcessManagerDispatch:
     )
     return (
         ProcessManagerDispatch("Fulfillment", "fulfillment", rebuilder)
-        .on_event("order", "orders.v1.OrderPlaced", placed)
-        .on_event("order", "orders.v1.ItemAdded", item_added)
-        .sending("orders.v1.ReserveStock")
+        .on_event("orders.v1.OrderPlaced", placed)
+        .on_event("orders.v1.ItemAdded", item_added)
         .on_refused(refused)
         .with_rules_version("2.0.1")
     )
@@ -219,3 +218,28 @@ def test_the_router_routes_the_process_managers_verbs_to_it():
     )
     assert len(answered.events) == 1
     assert len(router.dispatch_pm_react_to_refusal(_refused(6)).outputs) == 1
+
+
+def test_describe_takes_what_a_process_manager_reads_and_sends():
+    # Its table, as Rust's, holds no input aggregates or sends: they are
+    # its descriptor's, given to describe() (a hand-written descriptor) or
+    # generated.
+    from angzarr_client import describe
+
+    pm = _fulfillment()
+    descriptor = describe(
+        pm,
+        input_aggregates=["order"],
+        sends=[order_pb2.ReserveStock, "orders.v1.StockHoldRequested"],
+        starting_types=[order_pb2.OrderPlaced],
+    )
+    assert descriptor.WhichOneof("kind") == "process_manager"
+    described = descriptor.process_manager
+    assert described.aggregate == "fulfillment"
+    assert list(described.input_aggregates) == ["order"]
+    assert list(described.sends) == [
+        "orders.v1.ReserveStock",
+        "orders.v1.StockHoldRequested",
+    ]
+    assert list(described.starting_types) == ["orders.v1.OrderPlaced"]
+    assert describe(pm).process_manager.input_aggregates == []
