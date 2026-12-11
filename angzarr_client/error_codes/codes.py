@@ -74,6 +74,6 @@ HOST_SERVICE_UNNAMED = "HOST_SERVICE_UNNAMED"
 HOST_ALREADY_STARTED = "HOST_ALREADY_STARTED"
 
 # Process-manager compensation (angzarr_client.compensation, decision 14.74)
-# A step's undo becomes a command, which its destination may refuse: a
-# warning when the step is registered (details: step, command).
+# A step's undo targets a command, which its destination may refuse:
+# refused when the step is registered (details: step, command).
 UNDO_TARGETS_COMMAND = "UNDO_TARGETS_COMMAND"

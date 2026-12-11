@@ -45,4 +45,4 @@ CHILD_SOCKET_NOT_UTF8 = the child's socket path is not UTF-8 (bytes { $input })
 
 ## Process-manager compensation
 
-UNDO_TARGETS_COMMAND = the undo of step "{ $step }" becomes { $command }, a command its destination may refuse
+UNDO_TARGETS_COMMAND = the undo of step "{ $step }" targets { $command }, a command its destination may refuse; an undo must be a fact
