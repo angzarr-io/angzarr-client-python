@@ -1,9 +1,14 @@
 """ComponentHost lifecycle, worker pool, logging and readiness wiring.
 
-A scripted router double stands in for the router binding where a test needs
-to control dispatch (block it, fail it with a chosen coded error, or see the
+Why it exists: the host owns threads, a server and readiness. Its worker
+pool must bound dispatch, stop must drain within the grace, every failure
+must travel coded and be logged through the host's logger, and run() must
+restore the signal handlers it installs.
+
+A scripted router double stands in for the router where a test needs to
+control dispatch (block it, fail it with a chosen coded error, or see the
 arguments the host passes); the host's contract over the router is the
-duck-typed ``register_*`` / ``dispatch*`` surface.
+duck-typed ``register_*`` / ``dispatch_*`` surface.
 """
 
 from __future__ import annotations
@@ -27,20 +32,20 @@ from angzarr_client.host import (
     POLICY_SERVICE,
 )
 from angzarr_client.proto.io.angzarr.component.v1 import (
+    command_handler_pb2,
     command_handler_pb2_grpc,
+    policy_pb2,
     policy_pb2_grpc,
+    process_manager_pb2,
+    process_manager_pb2_grpc,
+    projector_pb2,
     projector_pb2_grpc,
 )
-from angzarr_client.proto.io.angzarr.v1 import (
-    command_handler_pb2,
-    policy_pb2,
-    types_pb2,
-)
+from angzarr_client.proto.io.angzarr.v1 import types_pb2
 from angzarr_client.router import CodedError, GrpcCode, Router
 
-from . import builders
-from .builders import TEST_RULES_VERSION
-from .contract import described, order_policy
+from . import contract as fx
+from .contract import TEST_RULES_VERSION, described
 from .test_host import _counter_host, _error_info, _increased_book, _wait_serving
 
 # The descriptor a scripted component registers with.
@@ -52,10 +57,13 @@ _NOT_SERVING = health_pb2.HealthCheckResponse.NOT_SERVING
 _LOOP_THREAD = "angzarr-component-host"
 
 _RESPONSES = {
-    "dispatch": command_handler_pb2.CommandHandlerResponse,
-    "dispatch_policy": policy_pb2.PolicyResponse,
-    "dispatch_refusal": policy_pb2.OnRefusedResponse,
-    "dispatch_projector": types_pb2.Projection,
+    "dispatch_handle": command_handler_pb2.HandleResponse,
+    "dispatch_record": command_handler_pb2.RecordResponse,
+    "dispatch_react": policy_pb2.ReactResponse,
+    "dispatch_react_to_refusal": policy_pb2.ReactResponse,
+    "dispatch_pm_react": process_manager_pb2.ProcessManagerResponse,
+    "dispatch_pm_react_to_refusal": process_manager_pb2.ProcessManagerResponse,
+    "dispatch_project": projector_pb2.ProjectResponse,
 }
 
 
@@ -86,17 +94,11 @@ class _ScriptedRouter:
     def close(self) -> None:
         pass
 
-    def dispatch(self, request):
-        return self._run("dispatch", request)
-
-    def dispatch_policy(self, request):
-        return self._run("dispatch_policy", request)
-
-    def dispatch_refusal(self, request):
-        return self._run("dispatch_refusal", request)
-
-    def dispatch_projector(self, request):
-        return self._run("dispatch_projector", request)
+    def __getattr__(self, name: str):
+        # Every dispatch_* verb the host calls is recorded and answered.
+        if name in _RESPONSES:
+            return lambda request: self._run(name, request)
+        raise AttributeError(name)
 
 
 def _empty_response(kind, *args):
@@ -122,7 +124,7 @@ class _Gate:
             self.active += 1
             self.peak = max(self.peak, self.active)
         self.entered.set()
-        domain = args[-1].command.cover.aggregate if kind == "dispatch" else ""
+        domain = args[-1].command.cover.aggregate if kind == "dispatch_handle" else ""
         (self.releases.get(domain) or self.release).wait(20)
         with self.lock:
             self.active -= 1
@@ -201,7 +203,7 @@ def _aggregate_host(answer, **kwargs) -> tuple[ComponentHost, _ScriptedRouter]:
 
 
 def _command(domain: str = "counter"):
-    command = builders.increase_command(1)
+    command = fx.increase_command(1)
     command.command.cover.aggregate = domain
     return command
 
@@ -245,9 +247,7 @@ def test_max_workers_bounds_concurrent_dispatches(hosts, kwargs, calls, bound):
         assert (gate.active, gate.peak) == (bound, bound)
     finally:
         gate.release.set()
-    assert all(
-        f.result() == command_handler_pb2.CommandHandlerResponse() for f in futures
-    )
+    assert all(f.result() == command_handler_pb2.HandleResponse() for f in futures)
     assert gate.peak == bound
 
 
@@ -285,7 +285,7 @@ def test_stop_lets_an_in_flight_call_finish_and_stays_not_serving(monkeypatch, h
     stopper.start()
     time.sleep(0.3)
     gate.release.set()
-    assert future.result() == command_handler_pb2.CommandHandlerResponse()
+    assert future.result() == command_handler_pb2.HandleResponse()
     stopper.join(10)
     assert not stopper.is_alive()
     during_stop = host.health_history("")[before:]
@@ -394,12 +394,7 @@ def _fail(kind, *args):
 
 
 def _register(kind: str, host: ComponentHost) -> None:
-    dispatch = SimpleNamespace(domain="counter", domains=["counter"])
-    descriptor = types_pb2.ComponentDescriptor()
-    descriptor.CopyFrom(_DESCRIPTOR)
-    # A projector names the domains it reads (decision 14.55).
-    descriptor.inputs.add(domain="counter")
-    getattr(host, f"add_{kind}")(dispatch, descriptor)
+    getattr(host, f"add_{kind}")(SimpleNamespace(name="scripted"), _DESCRIPTOR)
 
 
 _CALLS = {
@@ -409,28 +404,42 @@ _CALLS = {
             _command(), timeout=5
         ),
     ),
+    "record": (
+        "aggregate",
+        lambda ch: command_handler_pb2_grpc.CommandHandlerServiceStub(ch).Record(
+            fx.ledger_fact("Increased", 0), timeout=5
+        ),
+    ),
     "policy": (
         "policy",
-        lambda ch: policy_pb2_grpc.PolicyServiceStub(ch).Handle(
-            types_pb2.EventBook(), timeout=5
+        lambda ch: policy_pb2_grpc.PolicyServiceStub(ch).React(
+            policy_pb2.ReactRequest(), timeout=5
         ),
     ),
     "policy_refusal": (
         "policy",
-        lambda ch: policy_pb2_grpc.PolicyServiceStub(ch).OnRefused(
-            policy_pb2.Refusal(), timeout=5
+        lambda ch: policy_pb2_grpc.PolicyServiceStub(ch).ReactToRefusal(
+            types_pb2.RefusedCommand(), timeout=5
         ),
     ),
     "process_manager": (
         "process_manager",
-        lambda ch: command_handler_pb2_grpc.CommandHandlerServiceStub(ch).Handle(
-            _command(), timeout=5
+        lambda ch: process_manager_pb2_grpc.ProcessManagerServiceStub(ch).React(
+            process_manager_pb2.ProcessManagerRequest(), timeout=5
+        ),
+    ),
+    "process_manager_refusal": (
+        "process_manager",
+        lambda ch: process_manager_pb2_grpc.ProcessManagerServiceStub(
+            ch
+        ).ReactToRefusal(
+            process_manager_pb2.ProcessManagerReactToRefusalRequest(), timeout=5
         ),
     ),
     "projector": (
         "projector",
-        lambda ch: projector_pb2_grpc.ProjectorServiceStub(ch).Handle(
-            types_pb2.EventBook(), timeout=5
+        lambda ch: projector_pb2_grpc.ProjectorServiceStub(ch).Project(
+            projector_pb2.ProjectRequest(), timeout=5
         ),
     ),
 }
@@ -465,8 +474,8 @@ def test_an_unimplemented_dispatch_is_reported_not_acknowledged(hosts, kind):
     channel = hosts(host)
     with pytest.raises(grpc.RpcError) as err:
         if kind == "policy":
-            policy_pb2_grpc.PolicyServiceStub(channel).Handle(
-                types_pb2.EventBook(), timeout=5
+            policy_pb2_grpc.PolicyServiceStub(channel).React(
+                policy_pb2.ReactRequest(), timeout=5
             )
         else:
             command_handler_pb2_grpc.CommandHandlerServiceStub(channel).Handle(
@@ -476,13 +485,14 @@ def test_an_unimplemented_dispatch_is_reported_not_acknowledged(hosts, kind):
     assert _error_info(err.value).reason == "ANGZARR_REASON_NO_COMPONENT_OF_KIND"
 
 
-def test_a_policy_answers_no_reaction_to_a_domain_it_does_not_consume(hosts):
+def test_a_policy_answers_no_output_to_an_event_it_does_not_consume(hosts):
     host = ComponentHost(Router(), rules_version=TEST_RULES_VERSION)
-    host.add_policy(*described(order_policy("inventory", [])))
+    host.add_policy(*described(fx.order_policy([])))
     stub = policy_pb2_grpc.PolicyServiceStub(hosts(host))
     book = _increased_book("elsewhere")
-    book.pages[0].payload.type_url = builders.type_url("test.counter.Unconsumed")
-    assert stub.Handle(book, timeout=5) == policy_pb2.PolicyResponse()
+    book.pages[0].event.type_url = "/test.counter.Unconsumed"
+    answer = stub.React(policy_pb2.ReactRequest(events=book), timeout=5)
+    assert answer == policy_pb2.ReactResponse()
 
 
 # --- state before start, exact configuration errors -------------------------
@@ -576,7 +586,7 @@ def fast_probes(monkeypatch):
 
 def _policy_host() -> ComponentHost:
     host = ComponentHost(Router(), rules_version=TEST_RULES_VERSION)
-    host.add_policy(*described(order_policy("inventory", [])))
+    host.add_policy(*described(fx.order_policy([])))
     return host
 
 
