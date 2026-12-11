@@ -19,7 +19,6 @@ in-process fake of the coordinator gRPC services reached through
     `GRPCError` class. Code/details are required so error-classification
     assertions work end-to-end.
 
-PARITY_AUDIT.md plan item P1.12.e / finding #24.
 """
 
 from __future__ import annotations
@@ -36,22 +35,30 @@ from google.protobuf.any_pb2 import Any as ProtoAny
 from google.protobuf.empty_pb2 import Empty
 from google.protobuf.message import DecodeError
 from google.protobuf.timestamp_pb2 import Timestamp
+from google.rpc import error_details_pb2, status_pb2
 
 from angzarr_client import client as client_module
 from angzarr_client._pb import (
     CommandBook,
     CommandPage,
     CommandResult,
+    CommandSyncResult,
     CorrelationQuery,
     Cover,
     EventBook,
     EventMeta,
     EventPage,
+    HandleSyncRequest,
     Projection,
     Query,
+    Sequence,
     Snapshot,
 )
 from angzarr_client.helpers import TYPE_URL_PREFIX
+from angzarr_client.proto.io.angzarr.transport.distributed.v1 import (
+    command_handler_pb2 as coordinator_pb2,
+)
+from angzarr_client.proto.io.angzarr.v1 import types_pb2
 
 
 class StubRpcError(grpc.RpcError):
@@ -64,16 +71,25 @@ class StubRpcError(grpc.RpcError):
     (`code()` and `details()`) as the real exception.
     """
 
-    def __init__(self, code: grpc.StatusCode, details: str) -> None:
+    def __init__(
+        self,
+        code: grpc.StatusCode,
+        details: str,
+        trailing: tuple[tuple[str, bytes], ...] = (),
+    ) -> None:
         super().__init__(details)
         self._code = code
         self._details = details
+        self._trailing = trailing
 
     def code(self) -> grpc.StatusCode:
         return self._code
 
     def details(self) -> str:
         return self._details
+
+    def trailing_metadata(self) -> tuple[tuple[str, bytes], ...]:
+        return self._trailing
 
     def __str__(self) -> str:
         return self._details
@@ -148,17 +164,23 @@ class RecordingStub:
 #   a command named ``XxxYyy`` emits ``count`` events (default 1) named by
 #   :func:`event_name_for`;
 # - ``CreateOrder`` requires ``customer_id``;
-# - ``CancelOrder`` is refused once the history holds an ``OrderShipped``;
-# - a command whose Handling sets expected_sequence must name the aggregate's
-#   next sequence (STRICT optimistic concurrency, ABORTED otherwise);
+# - ``CancelOrder`` fails FAILED_PRECONDITION once the history holds an
+#   ``OrderShipped``;
+# - once the history holds an ``OrderClosed``, any other command is refused
+#   with the typed refusal ``OrderClosed`` (an OK answer, decision 14.124);
+# - a command whose client Handling sets expected_sequence must name the
+#   aggregate's next sequence (STRICT: ABORTED
+#   ANGZARR_REASON_EXPECTED_SEQUENCE_MISMATCH otherwise, decision 14.122);
+# - a command to an aggregate the backend does not know fails UNAVAILABLE
+#   DISTRIBUTED_REASON_COMPONENT_NOT_REGISTERED;
 # - the command page's correlation_id is copied onto every event it records
 #   (EventMeta.correlation_id).
 #
-# Command modes (command_handler.proto, command_modes): ``Handle`` (DECISION)
-# returns the persisted events and queues the projectors (run them with
-# :meth:`TestBackend.drain`), ``HandleAsync`` (ASYNC) queues the whole command
-# and returns Empty, ``HandleSync`` (SIMPLE) also runs the configured
-# projectors before replying, in ``outcome.projections``.
+# Command modes (the distributed coordinator's command_handler.proto):
+# ``Handle`` answers the persisted events and queues the projectors (run
+# them with :meth:`TestBackend.drain`), ``HandleAsync`` queues the whole
+# command and returns Empty, ``HandleSync`` also runs the projectors its
+# request names before answering, in ``accepted.projections``.
 
 ORDER_PACKAGE = "order"
 
@@ -189,6 +211,7 @@ def _build_order_messages() -> dict[str, type]:
         ("count", 2, F.TYPE_UINT32, opt),
     )
     msg("GenericEvent", ("data", 1, F.TYPE_STRING, opt))
+    msg("OrderClosed")
     pool = descriptor_pool.DescriptorPool()
     pool.Add(fdp)
     return {
@@ -203,6 +226,7 @@ _ORDER = _build_order_messages()
 CreateOrder = _ORDER["CreateOrder"]
 GenericCommand = _ORDER["GenericCommand"]
 GenericEvent = _ORDER["GenericEvent"]
+OrderClosed = _ORDER["OrderClosed"]
 
 
 def order_type_url(name: str) -> str:
@@ -235,6 +259,17 @@ def root_for(label: str) -> uuid.UUID:
 correlation_for = root_for
 
 
+def reason_error(code: grpc.StatusCode, reason: str, **args: str) -> StubRpcError:
+    """A coordinator's status: its message the reason key, its details the
+    ``ErrorInfo`` carrying the key and its args (decision 14.37)."""
+    info = error_details_pb2.ErrorInfo(reason=reason, metadata=args)
+    status = status_pb2.Status(code=code.value[0], message=reason)
+    status.details.add().Pack(info)
+    return StubRpcError(
+        code, reason, (("grpc-status-details-bin", status.SerializeToString()),)
+    )
+
+
 def cover(domain: str, root_label: str, edition: str | None = None) -> Cover:
     c = Cover(aggregate=domain)
     c.root.value = root_for(root_label).bytes
@@ -263,12 +298,17 @@ def short_type(any_msg: ProtoAny) -> str:
 
 def event_data(page: EventPage) -> str:
     """``data`` of a backend-emitted event page."""
-    return GenericEvent.FromString(page.payload.value).data
+    return GenericEvent.FromString(page.event.value).data
 
 
 def page_seq(page: EventPage) -> int:
-    """The page's sequence in its stream."""
-    return page.sequence
+    """The page's plain sequence in its stream."""
+    return page.sequence.sequence
+
+
+def seq(n: int) -> Sequence:
+    """The Sequence of an unsplit event at plain ``n``."""
+    return Sequence(sequence=n)
 
 
 def timestamp(rfc3339: str) -> Timestamp:
@@ -288,7 +328,7 @@ def _ts_key(ts: Timestamp) -> tuple[int, int]:
 
 
 def _key_of(c: Cover) -> tuple[str, str, bytes]:
-    return (c.edition if c.HasField("edition") else "", c.domain, c.root.value)
+    return (c.edition if c.HasField("edition") else "", c.aggregate, c.root.value)
 
 
 def _status(code: grpc.StatusCode, details: str) -> StubRpcError:
@@ -300,7 +340,7 @@ def _temporal_admits(temporal: Any, page: EventPage) -> bool:
     given as a sequence or as a recorded time; no point admits every page."""
     which = temporal.WhichOneof("point_in_time")
     if which == "as_of_sequence":
-        return page.sequence <= temporal.as_of_sequence
+        return page_seq(page) <= temporal.as_of_sequence.sequence
     if which == "as_of_time":
         return _ts_key(page.meta.recorded_at) <= _ts_key(temporal.as_of_time)
     return True
@@ -309,13 +349,15 @@ def _temporal_admits(temporal: Any, page: EventPage) -> bool:
 def _selection_admits(query: Query, page: EventPage) -> bool:
     """Whether the query's selection (a sequence range, a set of sequences
     or a temporal point) admits the page; no selection admits every page."""
-    seq = page.sequence
+    at = page_seq(page)
     selection = query.WhichOneof("selection")
     if selection == "range":
         r = query.range
-        return seq >= r.lower and (not r.HasField("upper") or seq <= r.upper)
+        return at >= r.lower.sequence and (
+            not r.HasField("upper") or at <= r.upper.sequence
+        )
     if selection == "sequences":
-        return seq in query.sequences.values
+        return at in [v.sequence for v in query.sequences.values]
     if selection == "temporal":
         return _temporal_admits(query.temporal, page)
     return True
@@ -340,13 +382,13 @@ class _Aggregate:
 
     def next_sequence(self) -> int:
         if self.pages:
-            return self.pages[-1].sequence + 1
+            return page_seq(self.pages[-1]) + 1
         if self.snapshot is not None:
-            return self.snapshot.sequence + 1
+            return self.snapshot.sequence.sequence + 1
         return 0
 
     def book(self, pages: list[EventPage] | None = None) -> EventBook:
-        b = EventBook(next_sequence=self.next_sequence())
+        b = EventBook(next_sequence=seq(self.next_sequence()))
         b.cover.CopyFrom(self.cover)
         b.pages.extend(self.pages if pages is None else pages)
         if self.snapshot is not None:
@@ -367,12 +409,21 @@ def _matching_books(
     return books
 
 
+class _Refused(Exception):
+    """The scripted aggregate refused the command: its typed refusal."""
+
+    def __init__(self, refusal: ProtoAny) -> None:
+        super().__init__(refusal.type_url)
+        self.refusal = refusal
+
+
 def _decide(page: CommandPage, history: list[EventPage]) -> list[tuple[str, str]]:
     """Run the scripted aggregate for one command page against ``history``;
-    returns the ``(event name, data)`` pairs it emits."""
-    if page.WhichOneof("body") != "command":
+    returns the ``(event name, data)`` pairs it emits, or raises
+    :class:`_Refused` with its typed refusal."""
+    if not page.HasField("payload"):
         raise _status(grpc.StatusCode.INVALID_ARGUMENT, "missing command payload")
-    payload = page.command.payload
+    payload = page.payload
     name = short_type(payload)
     if not name:
         raise _status(grpc.StatusCode.INVALID_ARGUMENT, "missing command type")
@@ -391,8 +442,12 @@ def _decide(page: CommandPage, history: list[EventPage]) -> list[tuple[str, str]
                 grpc.StatusCode.INVALID_ARGUMENT, "missing required field: customer_id"
             )
         return [("OrderCreated", create.customer_id)]
+    if any(short_type(p.event) == "OrderClosed" for p in history):
+        refusal = ProtoAny()
+        refusal.Pack(OrderClosed(), type_url_prefix="")
+        raise _Refused(refusal)
     if name == "CancelOrder" and any(
-        short_type(p.payload) == "OrderShipped" for p in history
+        short_type(p.event) == "OrderShipped" for p in history
     ):
         raise _status(
             grpc.StatusCode.FAILED_PRECONDITION, "cannot cancel shipped order"
@@ -411,7 +466,9 @@ def _build_pages(
         if correlation_id is not None:
             meta.correlation_id.value = correlation_id.bytes
         pages.append(
-            EventPage(payload=event_any(name, data), sequence=first_seq + i, meta=meta)
+            EventPage(
+                event=event_any(name, data), sequence=seq(first_seq + i), meta=meta
+            )
         )
     return pages
 
@@ -420,7 +477,7 @@ def _command_parts(book: CommandBook) -> tuple[Cover, CommandPage]:
     if not book.HasField("cover"):
         raise _status(grpc.StatusCode.INVALID_ARGUMENT, "missing cover")
     if not book.cover.aggregate:
-        raise _status(grpc.StatusCode.INVALID_ARGUMENT, "domain is required")
+        raise _status(grpc.StatusCode.INVALID_ARGUMENT, "aggregate is required")
     if not book.HasField("page"):
         raise _status(grpc.StatusCode.INVALID_ARGUMENT, "missing command page")
     return book.cover, book.page
@@ -443,7 +500,8 @@ class TestBackend:
         self._store: dict[tuple[str, str, bytes], _Aggregate] = {}
         self.known_domains: set[str] | None = None
         self.response_delay: float | None = None
-        self.projector_domains: set[str] = set()
+        # Each projector's name, by the aggregate it is subscribed to.
+        self.projectors: dict[str, str] = {}
         self.projector_runs: list[tuple[str, str, int]] = []
         self.rpcs: list[tuple[str, int]] = []
         self.pending: list[Callable[[], None]] = []
@@ -458,7 +516,7 @@ class TestBackend:
                 self._handle_async,
             ),
             "/io.angzarr.transport.distributed.v1.CommandHandlerCoordinatorService/HandleSync": (
-                CommandBook,
+                HandleSyncRequest,
                 self._handle_sync,
             ),
             "/io.angzarr.transport.distributed.v1.EventQueryService/GetEventBook": (
@@ -524,7 +582,7 @@ class TestBackend:
 
     def seed_snapshot(self, c: Cover, sequence: int) -> None:
         with self._lock:
-            snap = Snapshot(sequence=sequence)
+            snap = Snapshot(sequence=seq(sequence))
             snap.state.CopyFrom(event_any("OrderState", f"as-of-{sequence}"))
             self._aggregate(c).snapshot = snap
 
@@ -562,23 +620,28 @@ class TestBackend:
 
     def _check_domain(self, domain: str) -> None:
         if self.known_domains is not None and domain not in self.known_domains:
-            raise _status(grpc.StatusCode.NOT_FOUND, f"unknown domain: {domain}")
+            raise reason_error(
+                grpc.StatusCode.UNAVAILABLE,
+                "DISTRIBUTED_REASON_COMPONENT_NOT_REGISTERED",
+                aggregate=domain,
+            )
 
     def _apply(self, book: CommandBook) -> EventBook:
-        """Validate, decide and persist one command; returns the new events."""
+        """Validate, decide and persist one command; returns the new events
+        (none when it is refused: :class:`_Refused` is raised)."""
         c, page = _command_parts(book)
-        self._check_domain(c.domain)
+        self._check_domain(c.aggregate)
         with self._lock:
             agg = self._aggregate(c)
             nxt = agg.next_sequence()
-            handling = book.handling
-            if handling.HasField("expected_sequence") and (
-                handling.expected_sequence != nxt
-            ):
-                raise _status(
+            handling = page.client.handling
+            expected = handling.expected_sequence.sequence
+            if handling.HasField("expected_sequence") and expected != nxt:
+                raise reason_error(
                     grpc.StatusCode.ABORTED,
-                    f"sequence mismatch: expected {handling.expected_sequence}, "
-                    f"stream at {nxt}",
+                    "ANGZARR_REASON_EXPECTED_SEQUENCE_MISMATCH",
+                    expected=str(expected),
+                    actual=str(nxt),
                 )
             correlation = (
                 uuid.UUID(bytes=page.correlation_id.value)
@@ -587,58 +650,87 @@ class TestBackend:
             )
             pages = _build_pages(_decide(page, agg.pages), nxt, correlation)
             agg.pages.extend(pages)
-            out = EventBook(next_sequence=agg.next_sequence())
+            out = EventBook(next_sequence=seq(agg.next_sequence()))
             out.cover.CopyFrom(c)
             out.pages.extend(pages)
             return out
 
-    def _run_projectors(self, events: EventBook) -> list[Projection]:
-        domain = events.cover.aggregate
-        if domain not in self.projector_domains:
-            return []
+    def _run_projectors(
+        self, events: EventBook, names: Iterable[str] | None = None
+    ) -> list[Projection]:
+        """Run the projectors subscribed to the events' aggregate (only
+        those in ``names`` when given): one Projection each, covering the
+        events (its next sequence follows the last)."""
+        aggregate = events.cover.aggregate
         out = []
-        for page in events.pages:
-            self.projector_runs.append((f"{domain}-projector", domain, page.sequence))
-            p = Projection(
-                projector=f"{domain}-projector", next_sequence=page.sequence + 1
-            )
+        for name, subscribed in self.projectors.items():
+            if subscribed != aggregate or (names is not None and name not in names):
+                continue
+            for page in events.pages:
+                self.projector_runs.append((name, aggregate, page_seq(page)))
+            p = Projection(projector=name, next_sequence=events.next_sequence)
             p.cover.CopyFrom(events.cover)
             out.append(p)
         return out
 
     def _handle(self, book: CommandBook) -> CommandResult:
-        events = self._apply(book)
+        try:
+            events = self._apply(book)
+        except _Refused as refused:
+            return CommandResult(refused=refused.refusal)
         self.pending.append(lambda: self._run_projectors(events))
-        return CommandResult(events=events)
+        return CommandResult(
+            accepted=coordinator_pb2.Accepted(
+                events=events, delivery=types_pb2.DELIVERY_OUTCOME_APPLIED
+            )
+        )
 
     def _handle_async(self, book: CommandBook) -> Empty:
         _command_parts(book)
         self._check_domain(book.cover.aggregate)
-        self.pending.append(lambda: self._run_projectors(self._apply(book)))
+
+        def later() -> None:
+            try:
+                self._run_projectors(self._apply(book))
+            except _Refused:
+                pass
+
+        self.pending.append(later)
         return Empty()
 
-    def _handle_sync(self, book: CommandBook) -> CommandResult:
-        events = self._apply(book)
-        resp = CommandResult(events=events)
-        resp.outcome.projections.extend(self._run_projectors(events))
-        return resp
+    def _handle_sync(self, request: HandleSyncRequest) -> CommandSyncResult:
+        try:
+            events = self._apply(request.command)
+        except _Refused as refused:
+            return CommandSyncResult(refused=refused.refusal)
+        accepted = coordinator_pb2.AcceptedSync(
+            events=events, delivery=types_pb2.DELIVERY_OUTCOME_APPLIED
+        )
+        accepted.projections.extend(
+            self._run_projectors(events, list(request.projectors))
+        )
+        return CommandSyncResult(accepted=accepted)
 
     def _select(self, query: Query) -> list[EventBook]:
         if not query.HasField("cover"):
             raise _status(grpc.StatusCode.INVALID_ARGUMENT, "missing cover")
         c = query.cover
-        if not c.domain:
-            raise _status(grpc.StatusCode.INVALID_ARGUMENT, "domain is required")
+        if not c.aggregate:
+            raise _status(grpc.StatusCode.INVALID_ARGUMENT, "aggregate is required")
 
         def keep(p: EventPage) -> bool:
             return _query_admits(query, p)
 
         with self._lock:
             if not c.HasField("root"):
-                # By correlation: every stream of the domain is searched,
+                # By correlation: every stream of the aggregate is searched,
                 # one EventBook per matching stream.
                 return _matching_books(
-                    (a for a in self._store.values() if a.cover.aggregate == c.domain),
+                    (
+                        a
+                        for a in self._store.values()
+                        if a.cover.aggregate == c.aggregate
+                    ),
                     keep,
                 )
             agg = self._store.get(_key_of(c)) or _Aggregate(cover=c)
