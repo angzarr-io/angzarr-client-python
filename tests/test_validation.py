@@ -1,6 +1,6 @@
 """Tests for validation helpers.
 
-Audit finding #59: validation rejections are the router's Rejection under
+Audit finding #59: a failing validator raises the router's Bug caused by a
 stable codes (from ``angzarr_client.error_codes.codes``), English rendered
 from the catalog by the code, and structured args (keyed by ``keys``). Tests
 assert against those constants rather than against substring patterns.
@@ -14,7 +14,8 @@ import pytest
 
 from angzarr_client.diagnostic import render
 from angzarr_client.error_codes import codes, keys
-from angzarr_client.router import GrpcCode, Rejection
+from angzarr_client.router import Bug, GrpcCode
+from angzarr_client.router.errors import UNHANDLED_HANDLER_ERROR
 from angzarr_client.validation import (
     require_exists,
     require_non_negative,
@@ -27,17 +28,36 @@ from angzarr_client.validation import (
 )
 
 
+class _Cause(NamedTuple):
+    code: str
+    extras: dict[str, str]
+
+
+def cause_of(err: Bug) -> _Cause:
+    """A validator's key and args, as the cause of the bug it raises: an
+    untyped business rejection no longer exists (decision 14.124), so a
+    precondition's key travels as an ANGZARR_REASON_UNHANDLED_HANDLER_ERROR's
+    ``cause`` and each arg as ``cause.<arg>``."""
+    assert err.code == UNHANDLED_HANDLER_ERROR
+    prefix = "cause."
+    args = {k[len(prefix) :]: v for k, v in err.extras.items() if k.startswith(prefix)}
+    return _Cause(err.extras["cause"], args)
+
+
 class TestRequireExists:
     # Audit #60: predicate-bool shape, mirrors Rust validation.rs:41.
     def test_passes_when_true(self):
         require_exists(True, "context")
 
     def test_fails_when_false(self):
-        with pytest.raises(Rejection) as exc:
+        with pytest.raises(Bug) as exc:
             require_exists(False, "Player does not exist")
-        assert exc.value.code == codes.ENTITY_NOT_FOUND
-        assert render(exc.value.code, exc.value.extras) == "entity not found"
-        assert exc.value.extras[keys.CONTEXT] == "Player does not exist"
+        assert cause_of(exc.value).code == codes.ENTITY_NOT_FOUND
+        assert (
+            render(cause_of(exc.value).code, cause_of(exc.value).extras)
+            == "entity not found"
+        )
+        assert cause_of(exc.value).extras[keys.CONTEXT] == "Player does not exist"
 
 
 class TestRequireNotExists:
@@ -45,11 +65,14 @@ class TestRequireNotExists:
         require_not_exists(False, "context")
 
     def test_fails_when_true(self):
-        with pytest.raises(Rejection) as exc:
+        with pytest.raises(Bug) as exc:
             require_not_exists(True, "Player already exists")
-        assert exc.value.code == codes.ENTITY_ALREADY_EXISTS
-        assert render(exc.value.code, exc.value.extras) == "entity already exists"
-        assert exc.value.extras[keys.CONTEXT] == "Player already exists"
+        assert cause_of(exc.value).code == codes.ENTITY_ALREADY_EXISTS
+        assert (
+            render(cause_of(exc.value).code, cause_of(exc.value).extras)
+            == "entity already exists"
+        )
+        assert cause_of(exc.value).extras[keys.CONTEXT] == "Player already exists"
 
 
 class TestRequirePositive:
@@ -58,33 +81,36 @@ class TestRequirePositive:
         require_positive(100, "amount")
 
     def test_fails_on_zero(self):
-        with pytest.raises(Rejection) as exc:
+        with pytest.raises(Bug) as exc:
             require_positive(0, "amount")
-        assert exc.value.code == codes.VALUE_NOT_POSITIVE
-        assert render(exc.value.code, exc.value.extras) == "amount must be positive"
-        assert exc.value.extras[keys.FIELD] == "amount"
+        assert cause_of(exc.value).code == codes.VALUE_NOT_POSITIVE
+        assert (
+            render(cause_of(exc.value).code, cause_of(exc.value).extras)
+            == "amount must be positive"
+        )
+        assert cause_of(exc.value).extras[keys.FIELD] == "amount"
 
     def test_fails_on_negative(self):
-        with pytest.raises(Rejection) as exc:
+        with pytest.raises(Bug) as exc:
             require_positive(-1, "amount")
-        assert exc.value.code == codes.VALUE_NOT_POSITIVE
+        assert cause_of(exc.value).code == codes.VALUE_NOT_POSITIVE
 
     def test_accepts_float(self):
         """P3.1 / audit finding #14: matches Rust's `<T: PartialOrd>`."""
         require_positive(0.5, "amount")
-        with pytest.raises(Rejection) as exc:
+        with pytest.raises(Bug) as exc:
             require_positive(0.0, "amount")
-        assert exc.value.code == codes.VALUE_NOT_POSITIVE
-        with pytest.raises(Rejection):
+        assert cause_of(exc.value).code == codes.VALUE_NOT_POSITIVE
+        with pytest.raises(Bug):
             require_positive(-0.001, "amount")
 
     def test_accepts_decimal(self):
         from decimal import Decimal
 
         require_positive(Decimal("0.01"), "amount")
-        with pytest.raises(Rejection):
+        with pytest.raises(Bug):
             require_positive(Decimal(0), "amount")
-        with pytest.raises(Rejection):
+        with pytest.raises(Bug):
             require_positive(Decimal(-1), "amount")
 
 
@@ -94,13 +120,14 @@ class TestRequireNonNegative:
         require_non_negative(1, "balance")
 
     def test_fails(self):
-        with pytest.raises(Rejection) as exc:
+        with pytest.raises(Bug) as exc:
             require_non_negative(-1, "balance")
-        assert exc.value.code == codes.VALUE_NOT_NON_NEGATIVE
+        assert cause_of(exc.value).code == codes.VALUE_NOT_NON_NEGATIVE
         assert (
-            render(exc.value.code, exc.value.extras) == "balance must be non-negative"
+            render(cause_of(exc.value).code, cause_of(exc.value).extras)
+            == "balance must be non-negative"
         )
-        assert exc.value.extras[keys.FIELD] == "balance"
+        assert cause_of(exc.value).extras[keys.FIELD] == "balance"
 
     def test_accepts_float_and_decimal(self):
         from decimal import Decimal
@@ -108,10 +135,10 @@ class TestRequireNonNegative:
         require_non_negative(0.0, "balance")
         require_non_negative(0.5, "balance")
         require_non_negative(Decimal(0), "balance")
-        with pytest.raises(Rejection) as exc:
+        with pytest.raises(Bug) as exc:
             require_non_negative(-0.001, "balance")
-        assert exc.value.code == codes.VALUE_NOT_NON_NEGATIVE
-        with pytest.raises(Rejection):
+        assert cause_of(exc.value).code == codes.VALUE_NOT_NON_NEGATIVE
+        with pytest.raises(Bug):
             require_non_negative(Decimal("-0.5"), "balance")
 
 
@@ -120,11 +147,14 @@ class TestRequireNotEmpty:
         require_not_empty([1, 2, 3], "items")
 
     def test_fails(self):
-        with pytest.raises(Rejection) as exc:
+        with pytest.raises(Bug) as exc:
             require_not_empty([], "items")
-        assert exc.value.code == codes.COLLECTION_EMPTY
-        assert render(exc.value.code, exc.value.extras) == "items must not be empty"
-        assert exc.value.extras[keys.FIELD] == "items"
+        assert cause_of(exc.value).code == codes.COLLECTION_EMPTY
+        assert (
+            render(cause_of(exc.value).code, cause_of(exc.value).extras)
+            == "items must not be empty"
+        )
+        assert cause_of(exc.value).extras[keys.FIELD] == "items"
 
 
 class TestRequireNotEmptyStr:
@@ -132,11 +162,14 @@ class TestRequireNotEmptyStr:
         require_not_empty_str("hello", "name")
 
     def test_fails(self):
-        with pytest.raises(Rejection) as exc:
+        with pytest.raises(Bug) as exc:
             require_not_empty_str("", "name")
-        assert exc.value.code == codes.VALUE_EMPTY
-        assert render(exc.value.code, exc.value.extras) == "name must not be empty"
-        assert exc.value.extras[keys.FIELD] == "name"
+        assert cause_of(exc.value).code == codes.VALUE_EMPTY
+        assert (
+            render(cause_of(exc.value).code, cause_of(exc.value).extras)
+            == "name must not be empty"
+        )
+        assert cause_of(exc.value).extras[keys.FIELD] == "name"
 
 
 class TestRequireStatus:
@@ -144,11 +177,12 @@ class TestRequireStatus:
         require_status("active", "active", "context")
 
     def test_fails(self):
-        with pytest.raises(Rejection) as exc:
+        with pytest.raises(Bug) as exc:
             require_status("pending", "active", "must be active")
-        assert exc.value.code == codes.STATUS_MISMATCH
+        assert cause_of(exc.value).code == codes.STATUS_MISMATCH
         assert (
-            render(exc.value.code, exc.value.extras) == "status does not match expected"
+            render(cause_of(exc.value).code, cause_of(exc.value).extras)
+            == "status does not match expected"
         )
 
 
@@ -157,11 +191,12 @@ class TestRequireStatusNot:
         require_status_not("active", "checked_out", "context")
 
     def test_fails(self):
-        with pytest.raises(Rejection) as exc:
+        with pytest.raises(Bug) as exc:
             require_status_not("checked_out", "checked_out", "already checked out")
-        assert exc.value.code == codes.STATUS_FORBIDDEN
+        assert cause_of(exc.value).code == codes.STATUS_FORBIDDEN
         assert (
-            render(exc.value.code, exc.value.extras) == "status is the forbidden value"
+            render(cause_of(exc.value).code, cause_of(exc.value).extras)
+            == "status is the forbidden value"
         )
 
 
@@ -172,7 +207,7 @@ class TestStructuredLogging:
     def test_require_positive_logs_structured_fields(self, caplog):
         with (
             caplog.at_level(logging.INFO, logger="angzarr_client.validation"),
-            pytest.raises(Rejection),
+            pytest.raises(Bug),
         ):
             require_positive(0, "amount")
 
@@ -187,7 +222,7 @@ class TestStructuredLogging:
     def test_require_non_negative_logs_structured_fields(self, caplog):
         with (
             caplog.at_level(logging.INFO, logger="angzarr_client.validation"),
-            pytest.raises(Rejection),
+            pytest.raises(Bug),
         ):
             require_non_negative(-1, "balance")
 
@@ -200,7 +235,7 @@ class TestStructuredLogging:
     def test_require_not_empty_logs_structured_fields(self, caplog):
         with (
             caplog.at_level(logging.INFO, logger="angzarr_client.validation"),
-            pytest.raises(Rejection),
+            pytest.raises(Bug),
         ):
             require_not_empty([], "items")
 
@@ -213,7 +248,7 @@ class TestStructuredLogging:
     def test_require_exists_logs_not_found(self, caplog):
         with (
             caplog.at_level(logging.INFO, logger="angzarr_client.validation"),
-            pytest.raises(Rejection),
+            pytest.raises(Bug),
         ):
             require_exists(False, "entity")
 
@@ -333,26 +368,25 @@ _REJECTION_IDS = [
 
 
 class TestRejectionContract:
-    """Every validator rejects with the router's Rejection: a fixed code, its
-    rendered message, a gRPC status and structured args, and emits exactly
-    one info record carrying the same field / predicate / status_code."""
+    """Every validator raises the router's Bug caused by a fixed code with
+    structured args (its rendered message), INTERNAL, and emits exactly one
+    info record carrying the field / predicate / status_code it names."""
 
     @pytest.mark.parametrize("rejection", _REJECTIONS, ids=_REJECTION_IDS)
     def test_raised_error(self, rejection):
-        with pytest.raises(Rejection) as exc:
+        with pytest.raises(Bug) as exc:
             rejection.call()
-        err = exc.value
+        err = cause_of(exc.value)
         assert err.code == rejection.code
         assert render(err.code, err.extras) == rejection.message
-        assert str(err).startswith(rejection.code)
-        assert err.grpc == GrpcCode[rejection.status_code]
+        assert exc.value.grpc == GrpcCode.INTERNAL
         assert err.extras == rejection.details
 
     @pytest.mark.parametrize("rejection", _REJECTIONS, ids=_REJECTION_IDS)
     def test_structured_log_record(self, caplog, rejection):
         with (
             caplog.at_level(logging.INFO, logger="angzarr_client.validation"),
-            pytest.raises(Rejection),
+            pytest.raises(Bug),
         ):
             rejection.call()
 

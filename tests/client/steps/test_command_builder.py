@@ -19,7 +19,7 @@ from pytest_bdd import given, parsers, scenarios, then, when
 
 from angzarr_client._pb import (
     CommandBook,
-    CommandResponse,
+    CommandResult,
     ConflictResolution,
     EventBook,
 )
@@ -89,8 +89,8 @@ def _apply(client: CommandHandlerClient, r: _Recipe) -> CommandBuilder:
     return b
 
 
-def _canned_response() -> CommandResponse:
-    return CommandResponse(events=EventBook(next_sequence=42))
+def _canned_response() -> CommandResult:
+    return CommandResult(events=EventBook(next_sequence=42))
 
 
 @dataclass
@@ -102,7 +102,7 @@ class _World:
     build_error: Exception | None = None
     built_pair: list[CommandBook] = field(default_factory=list)
     pair_roots: list[uuid.UUID] = field(default_factory=list)
-    executed: CommandResponse | None = None
+    executed: CommandResult | None = None
     shortcut_root: uuid.UUID | None = None
 
     def build(self) -> None:

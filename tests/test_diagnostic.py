@@ -22,17 +22,15 @@ from angzarr_client.proto.io.angzarr.transport.embedded.v1 import (
     reasons_pb2 as embedded_reasons,
 )
 from angzarr_client.proto.io.angzarr.v1 import reason_args, reasons_pb2
+from angzarr_client.router import GrpcCode
 
 _VARIABLE = re.compile(r"\$([A-Za-z][A-Za-z0-9_-]*)")
 
-# Every package's key enums (decision 14.64): core's three, then each
-# transport's.
+# Every layer's key enum (decision 14.104): core's, then each transport's.
 _ENUMS = (
-    reasons_pb2.RouterReason,
-    reasons_pb2.HostReason,
-    reasons_pb2.CoordinatorReason,
-    embedded_reasons.HostReason,
-    distributed_reasons.CoordinatorReason,
+    reasons_pb2.AngzarrReason,
+    embedded_reasons.EmbeddedReason,
+    distributed_reasons.DistributedReason,
 )
 
 # Every key's args, every package's.
@@ -152,14 +150,14 @@ def test_an_unclosed_placeable_is_refused():
 
 
 def test_render_uses_the_catalogs_and_falls_back_to_the_text():
-    assert diagnostic.render("HOST_REASON_HANDSHAKE_MALFORMED", {"line": "l"}) == (
-        'malformed handshake "l": expected angzarr-handshake v1 unix:<absolute path>'
-    )
+    assert diagnostic.render(
+        "EMBEDDED_REASON_PROBE_INPUT", {"component": "c", "kind": "policy"}
+    ) == ('the probe\'s input for component "c" is not one a policy handles')
     assert diagnostic.render("COMMAND_PAYLOAD_MISSING") == "command payload not set"
     assert diagnostic.render("NOT_A_CODE", {"a": "b c"}) == 'NOT_A_CODE a="b c"'
-    assert diagnostic.render(
-        "COORDINATOR_REASON_POLICY_INPUT_COUNT", {"component": "p", "input_count": 2}
-    ) == ('component "p": a policy has 2 inputs; it must have exactly one')
+    assert diagnostic.render("ANGZARR_REASON_DUPLICATE_COMPONENT") == (
+        "a router hosts one component: register the other in its own"
+    )
 
 
 # --- the catalogs ------------------------------------------------------------------
@@ -177,8 +175,8 @@ def test_each_packages_catalog_holds_its_own_keys():
     assert core == set(reason_args.ARGS)
     assert embedded == set(embedded_args.ARGS)
     assert distributed == set(distributed_args.ARGS)
-    assert "HOST_REASON_HANDSHAKE_MALFORMED" in embedded
-    assert "COORDINATOR_REASON_PAYLOAD_UNAVAILABLE" in distributed
+    assert "EMBEDDED_REASON_PROBE_INPUT" in embedded
+    assert "DISTRIBUTED_REASON_PAYLOAD_UNAVAILABLE" in distributed
 
 
 def test_every_spec_message_names_only_args_its_key_declares():
@@ -210,7 +208,7 @@ def test_no_own_code_is_a_framework_key():
 def test_every_framework_key_code_is_its_enum_values_name():
     framework = {v for k, v in vars(codes).items() if k.isupper() and v in _ARGS}
     assert framework <= set(_live_keys())
-    assert codes.HOST_REASON_HANDSHAKE_MALFORMED in framework
+    assert codes.ANGZARR_REASON_DUPLICATE_COMPONENT in framework
 
 
 def test_the_generated_args_are_the_descriptors():
@@ -230,4 +228,6 @@ def test_every_key_declares_a_status_or_is_a_readiness_refusal():
         **distributed_args.STATUSES,
     }
     assert set(status) == set(_ARGS)
-    assert {s for s in status.values() if s is not None} <= {3, 9, 10, 12, 13, 14, 15}
+    # Every declared status is a google.rpc.Code the router can carry, never
+    # OK, CANCELLED or UNAUTHENTICATED.
+    assert {s for s in status.values() if s is not None} <= set(GrpcCode)

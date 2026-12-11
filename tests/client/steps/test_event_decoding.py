@@ -26,7 +26,7 @@ from google.protobuf.wrappers_pb2 import StringValue
 from pytest_bdd import given, parsers, scenarios, then, when
 
 from angzarr_client._pb import (
-    CommandResponse,
+    CommandResult,
     EventBook,
     EventPage,
 )
@@ -91,7 +91,7 @@ class _State:
     decode_is_none: bool = False
     match_result: bool = False
     events_list: list[EventPage] = field(default_factory=list)
-    command_response: CommandResponse | None = None
+    command_response: CommandResult | None = None
     last_error: Exception | None = None
 
 
@@ -198,9 +198,9 @@ def _given_decode_event_function(state: _State) -> None:
     state.current_event = _make_event_page()
 
 
-@given("a CommandResponse with events")
+@given("a CommandResult with events")
 def _given_command_response_with_events(state: _State) -> None:
-    response = CommandResponse()
+    response = CommandResult()
     book = EventBook()
     book.pages.append(_make_event_page(sequence=0, type_url=_MSG_TYPE_URL))
     book.pages.append(_make_event_page(sequence=1, type_url=_MSG_TYPE_URL))
@@ -208,9 +208,9 @@ def _given_command_response_with_events(state: _State) -> None:
     state.command_response = response
 
 
-@given("a CommandResponse with no events")
+@given("a CommandResult with no events")
 def _given_command_response_no_events(state: _State) -> None:
-    state.command_response = CommandResponse()
+    state.command_response = CommandResult()
 
 
 @given(parsers.parse('{count:d} events all of type "{event_type}"'))
@@ -390,7 +390,7 @@ def _when_call_decode_event(state: _State, full_type_name: str) -> None:
 
 @when("I call events_from_response(response)")
 def _when_events_from_response(state: _State) -> None:
-    """Pull pages out of a CommandResponse via the helpers utility."""
+    """Pull pages out of a CommandResult via the helpers utility."""
     assert state.command_response is not None
     state.events_list = events_from_response(state.command_response)
 

@@ -10,7 +10,7 @@ import pytest
 from angzarr_client._pb import (
     CommandBook,
     CommandPage,
-    CommandResponse,
+    CommandResult,
     EventBook,
     Query,
 )
@@ -177,10 +177,10 @@ class TestCommandHandlerClient:
         mock_channel.assert_called_once_with("agg-host:9000")
 
     def test_handle_success(self) -> None:
-        """handle returns the CommandResponse of Handle (DECISION)."""
+        """handle returns the CommandResult of Handle (DECISION)."""
         channel = self._mock_channel()
         client = CommandHandlerClient(channel)
-        expected_resp = CommandResponse()
+        expected_resp = CommandResult()
         client._stub.Handle = Mock(return_value=expected_resp)
 
         cmd = CommandBook()
@@ -243,7 +243,7 @@ class TestDomainClient:
         """execute delegates the book to command_handler.handle."""
         channel = self._mock_channel()
         client = DomainClient(channel)
-        expected_resp = CommandResponse()
+        expected_resp = CommandResult()
         expected_resp.events.next_sequence = 10
         client.command_handler._stub.Handle = Mock(return_value=expected_resp)
 
@@ -301,7 +301,7 @@ class TestCorrelationIdMetadataPropagation:
 
     def test_command_handler_handle_attaches_metadata(self) -> None:
         client = CommandHandlerClient(self._channel())
-        client._stub.Handle = Mock(return_value=CommandResponse())
+        client._stub.Handle = Mock(return_value=CommandResult())
 
         cmd = CommandBook(page=CommandPage(correlation_id=uuid_to_proto(UUID(TRACE))))
         client.handle(cmd)

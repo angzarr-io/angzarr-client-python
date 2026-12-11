@@ -8,7 +8,7 @@ import pytest
 from google.protobuf.wrappers_pb2 import StringValue
 
 from angzarr_client._pb import (
-    CommandResponse,
+    CommandResult,
     EventBook,
 )
 from angzarr_client.builder import (
@@ -27,7 +27,7 @@ class TestCommandBuilder:
     def _mock_aggregate_client(self) -> Mock:
         """Create a mock CommandHandlerClient."""
         client = Mock()
-        client.handle = Mock(return_value=CommandResponse())
+        client.handle = Mock(return_value=CommandResult())
         return client
 
     def test_build_minimal(self) -> None:
@@ -164,7 +164,7 @@ class TestCommandBuilder:
     def test_execute_sends_the_built_book_through_handle(self) -> None:
         """Execute builds and calls client.handle (DECISION)."""
         client = self._mock_aggregate_client()
-        expected_response = CommandResponse()
+        expected_response = CommandResult()
         expected_response.events.next_sequence = 5
         client.handle.return_value = expected_response
 

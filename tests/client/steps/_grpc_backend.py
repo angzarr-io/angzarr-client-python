@@ -26,7 +26,7 @@ from dataclasses import dataclass
 import grpc
 
 from angzarr_client._pb import (
-    CommandResponse,
+    CommandResult,
     EventBook,
     EventPage,
 )
@@ -76,7 +76,7 @@ class _CommandHandlerCoordinator(
         book = EventBook(cover=request.cover)
         if request.HasField("page"):
             book.pages.append(EventPage())
-        return CommandResponse(events=book)
+        return CommandResult(events=book)
 
 
 class GrpcBackend:

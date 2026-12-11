@@ -18,7 +18,7 @@ import grpc
 import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from angzarr_client._pb import CommandBook, CommandResponse, EventBook
+from angzarr_client._pb import CommandBook, CommandResult, EventBook
 from angzarr_client.builder import CommandBuilder
 from angzarr_client.client import CommandHandlerClient, QueryClient
 from angzarr_client.errors import ClientError, GRPCError
@@ -47,7 +47,7 @@ class _TruncatedPayload:
         return b"\x0a\x05ab"
 
 
-Outcome = CommandResponse | ClientError
+Outcome = CommandResult | ClientError
 
 
 @dataclass
@@ -98,9 +98,9 @@ class _World:
         )
         return self.send(builder, sequence)
 
-    def ok(self) -> CommandResponse:
+    def ok(self) -> CommandResult:
         assert isinstance(
-            self.result, CommandResponse
+            self.result, CommandResult
         ), f"command failed: {self.result!r}"
         return self.result
 
@@ -361,7 +361,7 @@ def _then_refused_moved_on(state: _World) -> None:
 
 @then("one command is accepted")
 def _then_one_accepted(state: _World) -> None:
-    accepted = [r for r in state.concurrent if isinstance(r, CommandResponse)]
+    accepted = [r for r in state.concurrent if isinstance(r, CommandResult)]
     assert len(accepted) == 1, state.concurrent
 
 

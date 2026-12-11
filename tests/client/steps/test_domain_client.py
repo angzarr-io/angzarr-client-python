@@ -17,7 +17,7 @@ from uuid import UUID, uuid4
 import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from angzarr_client._pb import CommandResponse
+from angzarr_client._pb import CommandResult
 from angzarr_client.client import DomainClient, TransportMode, resolve_ch_endpoint
 from angzarr_client.errors import ClientError
 
@@ -46,7 +46,7 @@ class _World:
     pages: Any = None
     connections_before_close: int = 0
 
-    def send(self) -> CommandResponse:
+    def send(self) -> CommandResult:
         root = self.root or uuid4()
         return (
             self.client.command_handler.command(self.domain, root)
@@ -182,7 +182,7 @@ def _then_can_send(state: _World) -> None:
 
 @then("I should receive a command response")
 def _then_command_response(state: _World) -> None:
-    assert isinstance(state.command, CommandResponse), state.command
+    assert isinstance(state.command, CommandResult), state.command
     assert len(state.command.events.pages) == 1
     assert state.command.events.cover.domain == state.domain
 
@@ -195,7 +195,7 @@ def _then_n_pages(state: _World, n: int) -> None:
 
 @then("both operations should succeed on the same connection")
 def _then_same_connection(state: _World) -> None:
-    assert isinstance(state.command, CommandResponse), state.command
+    assert isinstance(state.command, CommandResult), state.command
     assert not isinstance(state.pages, ClientError), state.pages
     assert len(state.pages) == 1, "query sees the command's event"
     assert len(state.backend.channels) == 1

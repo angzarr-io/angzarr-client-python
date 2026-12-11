@@ -4,9 +4,9 @@ per CommandHandlerCoordinatorService RPC (command_handler.proto, the
 command_modes region; aggregate_client.feature C-0197, C-0198):
 
 - ``handle_async`` / ``execute_async``: ASYNC, fire and forget (None);
-- ``handle`` / ``execute``: DECISION, the decision (CommandResponse);
+- ``handle`` / ``execute``: DECISION, the decision (CommandResult);
 - ``handle_sync`` / ``execute_sync``: SIMPLE, the decision plus the
-  synchronous projectors' results (CommandResponse.outcome).
+  synchronous projectors' results (CommandResult.outcome).
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ class _Coordinator:
         self.calls.append((rpc, book))
         if rpc == "HandleAsync":
             return None
-        response = command_handler_pb2.CommandResponse()
+        response = command_handler_pb2.CommandResult()
         if rpc == "HandleSync":
             response.outcome.projections.add(projector="orders-view")
         return response

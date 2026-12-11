@@ -12,7 +12,7 @@ from angzarr_client._pb import (
     CommandPage as CommandPageProto,
 )
 from angzarr_client._pb import (
-    CommandResponse as CommandResponseProto,
+    CommandResult as CommandResponseProto,
 )
 from angzarr_client._pb import (
     Cover as CoverProto,
@@ -33,7 +33,7 @@ from angzarr_client.helpers import (
 from angzarr_client.wrappers import (
     CommandBook,
     CommandPage,
-    CommandResponse,
+    CommandResult,
     Cover,
     EventBook,
     EventPage,
@@ -346,12 +346,12 @@ class TestCommandPageW:
 
 
 class TestCommandResponseW:
-    """Tests for CommandResponse wrapper class."""
+    """Tests for CommandResult wrapper class."""
 
     def test_constructor_accepts_proto(self) -> None:
-        """Wrapper accepts CommandResponse proto in constructor."""
+        """Wrapper accepts CommandResult proto in constructor."""
         proto = CommandResponseProto()
-        wrapper = CommandResponse(proto)
+        wrapper = CommandResult(proto)
         assert wrapper.proto() is proto
 
     def test_events_book_returns_wrapped_event_book(self) -> None:
@@ -360,7 +360,7 @@ class TestCommandResponseW:
         proto.events.next_sequence = 5
         page = proto.events.pages.add()
         page.sequence = 1
-        wrapper = CommandResponse(proto)
+        wrapper = CommandResult(proto)
         book = wrapper.events_book()
         assert book is not None
         assert isinstance(book, EventBook)
@@ -368,7 +368,7 @@ class TestCommandResponseW:
 
     def test_events_book_returns_none_when_not_set(self) -> None:
         """events_book returns None when events not set."""
-        wrapper = CommandResponse(CommandResponseProto())
+        wrapper = CommandResult(CommandResponseProto())
         assert wrapper.events_book() is None
 
     def test_events_returns_wrapped_pages_when_present(self) -> None:
@@ -378,7 +378,7 @@ class TestCommandResponseW:
         page1.sequence = 1
         page2 = proto.events.pages.add()
         page2.sequence = 2
-        wrapper = CommandResponse(proto)
+        wrapper = CommandResult(proto)
         result = wrapper.events()
         assert len(result) == 2
         assert isinstance(result[0], EventPage)
@@ -386,7 +386,7 @@ class TestCommandResponseW:
 
     def test_events_returns_empty_when_not_set(self) -> None:
         """events returns empty list when events not set."""
-        wrapper = CommandResponse(CommandResponseProto())
+        wrapper = CommandResult(CommandResponseProto())
         assert wrapper.events() == []
 
 
@@ -703,5 +703,5 @@ class TestPageSelectionAndEditionEdges:
     def test_command_response_events_wrap_each_page(self) -> None:
         proto = CommandResponseProto()
         proto.events.pages.extend([EventPageProto(sequence=s) for s in (7, 8)])
-        events = CommandResponse(proto).events()
+        events = CommandResult(proto).events()
         assert [e.proto().sequence for e in events] == [7, 8]

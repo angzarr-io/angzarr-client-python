@@ -100,16 +100,16 @@ class TestEventsFromResponse:
 
     def test_returns_empty_for_no_events_field(self) -> None:
         """Returns empty list when events field not set."""
-        from angzarr_client._pb import CommandResponse
+        from angzarr_client._pb import CommandResult
 
-        resp = CommandResponse()
+        resp = CommandResult()
         assert events_from_response(resp) == []
 
     def test_returns_pages_when_present(self) -> None:
         """Returns event pages when present."""
-        from angzarr_client._pb import CommandResponse
+        from angzarr_client._pb import CommandResult
 
-        resp = CommandResponse()
+        resp = CommandResult()
         resp.events.pages.add().sequence = 1
         resp.events.pages.add().sequence = 2
         result = events_from_response(resp)

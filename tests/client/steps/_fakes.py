@@ -41,7 +41,7 @@ from angzarr_client import client as client_module
 from angzarr_client._pb import (
     CommandBook,
     CommandPage,
-    CommandResponse,
+    CommandResult,
     CorrelationQuery,
     Cover,
     EventBook,
@@ -606,10 +606,10 @@ class TestBackend:
             out.append(p)
         return out
 
-    def _handle(self, book: CommandBook) -> CommandResponse:
+    def _handle(self, book: CommandBook) -> CommandResult:
         events = self._apply(book)
         self.pending.append(lambda: self._run_projectors(events))
-        return CommandResponse(events=events)
+        return CommandResult(events=events)
 
     def _handle_async(self, book: CommandBook) -> Empty:
         _command_parts(book)
@@ -617,9 +617,9 @@ class TestBackend:
         self.pending.append(lambda: self._run_projectors(self._apply(book)))
         return Empty()
 
-    def _handle_sync(self, book: CommandBook) -> CommandResponse:
+    def _handle_sync(self, book: CommandBook) -> CommandResult:
         events = self._apply(book)
-        resp = CommandResponse(events=events)
+        resp = CommandResult(events=events)
         resp.outcome.projections.extend(self._run_projectors(events))
         return resp
 
