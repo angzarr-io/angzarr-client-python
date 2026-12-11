@@ -1,60 +1,179 @@
-"""A policy's dispatch: ``PolicyService.Handle`` and ``OnRefused``.
+"""A policy's dispatch: ``PolicyService.React`` and ``ReactToRefusal``
+(decision 14.118; angzarr-project docs/design/policies.md §6).
 
-A policy is stateless. Every page of the source book is a trigger: a
-declared event type runs its handler, once per page, and the commands it
-returns are answered as returned, grouped by triggering page
-(``PolicyResponse.reactions``, in page order; none for an undeclared page).
-The coordinator checks and stamps them (decision 14.42). A refusal of one of
-the policy's commands runs the translating callback for the refused
-command's type and answers its payload as a bare fact page, or answers no
-translation; the coordinator builds and addresses the refusal fact.
+A policy holds no state and rebuilds nothing. Its sources are the
+aggregates of the events it names (``input_aggregates``), each event
+registered with the aggregate that records it. React is handed ONE stream's
+EventBook of one or more pages: each page of a declared event type answers
+its outputs, an undeclared one (or a meta-event) nothing (C-0051, C-0710).
+An output (``Output``) is the destination stream's root, the payload in the
+arm of its kind, a command or a fact (decisions 14.78 and 14.91), built
+with :func:`command` and :func:`fact`, and its cause: the router names the
+handed event that caused it, by its sequence (and part), so batching keeps
+derived ids and the refusal path working. Everything else (its aggregate,
+edition, identity, correlation and provenance) is the coordinator's, which
+also checks every output (decision 14.42). The router passes the outputs
+through as business code returned them, in order.
+
+Refusals take ONE path through ONE callback per policy (decision 14.89,
+:meth:`PolicyDispatch.on_refused`): it takes the refused command's payload,
+the destination's typed refusal and a :class:`RefusalContext`, and answers
+as React does (decision 14.140): outputs, commands or facts, to any
+aggregate its sends lists (a compensation back to the source among them),
+each caused by the trigger event (14.141). There is no pass-through and no
+policy that declines; a policy with no callback answers
+``ANGZARR_REASON_NO_REFUSAL_HANDLER``.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 from google.protobuf import any_pb2
 
-from ..proto.io.angzarr.v1 import policy_pb2, types_pb2
-from .context import CommandContext, PageContext, as_any, book_context, call, type_name
+from ..proto.io.angzarr.component.v1 import policy_pb2 as cpb
+from ..proto.io.angzarr.v1 import reason_args, types_pb2
+from .context import PageContext, as_any, call, field_of, page_event, type_name
+from .errors import NO_REFUSAL_HANDLER, CodedError
 
 # Business code's shapes:
-#   event:    (event Any, PageContext of its trigger) -> list of CommandBook
-#   refused:  (Refusal, the refused command's CommandContext) -> message | Any
-PolicyEventThunk = Callable[[any_pb2.Any, PageContext], list]
-RefusalThunk = Callable[[policy_pb2.Refusal, CommandContext], object]
+#   event:    (event Any, PageContext of it) -> iterable of Output
+#   refused:  (command Any, refusal Any, RefusalContext) -> iterable of Output
+PolicyEventThunk = Callable[[any_pb2.Any, PageContext], Iterable]
+RefusalThunk = Callable[[any_pb2.Any, any_pb2.Any, "RefusalContext"], Iterable]
+
+
+def command(root: types_pb2.UUID | None, payload) -> cpb.Output:
+    """A command for the destination stream rooted at ``root``: an Output in
+    the command arm (decision 14.91). Its cause is the router's to name."""
+    output = cpb.Output(command=as_any(payload))
+    if root is not None:
+        output.root.CopyFrom(root)
+    return output
+
+
+def fact(root: types_pb2.UUID | None, payload) -> cpb.Output:
+    """A fact for the destination stream rooted at ``root``: an Output in
+    the fact arm (decision 14.91). Its cause is the router's to name."""
+    output = cpb.Output(fact=as_any(payload))
+    if root is not None:
+        output.root.CopyFrom(root)
+    return output
+
+
+def caused_by(outputs: Iterable, cause: types_pb2.Sequence) -> list[cpb.Output]:
+    """``outputs``, each naming ``cause`` as the handed event that caused it
+    (policies.md §1): what its derived id and its produced provenance name.
+    Business code never names a cause: the router names the event it
+    handed the handler."""
+    named = []
+    for output in outputs or ():
+        copy = cpb.Output()
+        copy.CopyFrom(output)
+        copy.cause.CopyFrom(cause)
+        named.append(copy)
+    return named
+
+
+@dataclass(frozen=True)
+class RefusalContext:
+    """What an event handler's one refusal callback is handed beside the
+    refused command's payload and its refusal: the full context, read-only
+    (decision 46, Q1). ``trigger`` is the triggering event the handler
+    reacted to (its cover, sequence and meta: the event the refused
+    command's provenance names); ``command`` the refused command exactly as
+    it was sent (its cover, provenance and identity)."""
+
+    trigger: PageContext
+    command: types_pb2.CommandBook
+
+
+def trigger_page(trigger: types_pb2.EventBook, command_book: types_pb2.CommandBook):
+    """The page of ``trigger`` that caused ``command_book``: the one at the
+    sequence its produced provenance names, else the book's first; None for
+    a book with no page."""
+    page = command_book.page
+    cause = None
+    if page.WhichOneof("provenance") == "produced":
+        causation = field_of(page.produced, "causation")
+        if causation is not None:
+            cause = field_of(causation, "sequence")
+    for candidate in trigger.pages:
+        if cause is not None and candidate.sequence == cause:
+            return candidate
+    return trigger.pages[0] if trigger.pages else None
+
+
+def refusal_context(
+    trigger: types_pb2.EventBook | None, command_book: types_pb2.CommandBook
+) -> RefusalContext:
+    """A refusal callback's context, from a RefusedCommand's trigger book and
+    command (either may be absent: the router guards no envelope)."""
+    page = trigger_page(trigger, command_book) if trigger is not None else None
+    cover = field_of(trigger, "cover") if trigger is not None else None
+    context = PageContext(cover) if page is None else PageContext.of(cover, page)
+    return RefusalContext(context, command_book)
+
+
+def refused_parts(refused: types_pb2.RefusedCommand):
+    """A RefusedCommand's refused command (as sent), its payload, its typed
+    refusal and the callback's :class:`RefusalContext`."""
+    sent = refused.command
+    payload = sent.page.payload
+    context = refusal_context(field_of(refused, "trigger"), sent)
+    return payload, refused.refusal, context
+
+
+def no_refusal_handler(payload: any_pb2.Any) -> CodedError:
+    """``ANGZARR_REASON_NO_REFUSAL_HANDLER`` of an event handler with no
+    refusal callback, naming the refused command's type URL (C-0670)."""
+    return CodedError(
+        NO_REFUSAL_HANDLER, extras={reason_args.COMMAND_TYPE: payload.type_url}
+    )
 
 
 @dataclass
 class PolicyDispatch:
-    """One policy's dispatch table: its name, its one source domain, its
-    one destination domain, its event handlers and its translating
-    callbacks, each by fully-qualified type."""
+    """One policy's dispatch table: its name, its sources (the aggregates of
+    the events it names, each once, in the order first named), its one
+    destination aggregate, the commands and facts it declares it sends, its
+    event handlers by fully-qualified type and its one refusal callback."""
 
     name: str
-    input_domain: str
-    output_domain: str
+    output_aggregate: str
+    input_aggregates: list[str] = field(default_factory=list)
+    sends: list[str] = field(default_factory=list)
     events: dict[str, PolicyEventThunk] = field(default_factory=dict)
-    refusals: dict[str, RefusalThunk] = field(default_factory=dict)
+    refused: RefusalThunk | None = None
     rules_version: str = ""
 
     kind = types_pb2.COMPONENT_KIND_POLICY
 
-    def on_event(self, full_name: str, thunk: PolicyEventThunk) -> PolicyDispatch:
-        """Register the handler ``(event, PageContext)`` of one event type:
-        it reads its trigger's whole context, as delivered, none withheld
-        (decision 14.61): the source cover, the trigger's sequence and its
-        whole EventMeta (its cause, correlation, fact origin, rules version
-        and recording instant)."""
+    def on_event(
+        self, aggregate: str, full_name: str, thunk: PolicyEventThunk
+    ) -> PolicyDispatch:
+        """Register the reaction ``(event, PageContext)`` to an event type
+        that ``aggregate`` records, which makes ``aggregate`` one of its
+        sources. It reads its trigger's whole context, as delivered (decision
+        14.61), and answers its outputs."""
+        if aggregate not in self.input_aggregates:
+            self.input_aggregates.append(aggregate)
         self.events[full_name] = thunk
         return self
 
-    def on_refused(self, command: str, thunk: RefusalThunk) -> PolicyDispatch:
-        """Register the translating callback for refusals of ``command``:
-        it returns a fact of the policy's source domain."""
-        self.refusals[command] = thunk
+    def sending(self, *full_names: str) -> PolicyDispatch:
+        """Declare commands and facts it sends, by full name, beside those
+        declared already: its descriptor's ``sends`` (decision 14.126). The
+        coordinator refuses any other output (ANGZARR_REASON_UNDECLARED_OUTPUT)."""
+        self.sends.extend(full_names)
+        return self
+
+    def on_refused(self, thunk: RefusalThunk) -> PolicyDispatch:
+        """Register the policy's ONE refusal callback ``(command, refusal,
+        RefusalContext)`` (decision 14.89), replacing any earlier one: every
+        refusal of a command it sent reaches it, and it answers outputs."""
+        self.refused = thunk
         return self
 
     def with_rules_version(self, version: str) -> PolicyDispatch:
@@ -62,31 +181,40 @@ class PolicyDispatch:
         self.rules_version = version
         return self
 
-    def handle(self, source: types_pb2.EventBook) -> policy_pb2.PolicyResponse:
-        """``PolicyService.Handle``: one reaction per handled page."""
-        resp = policy_pb2.PolicyResponse()
-        cover = source.cover if source.HasField("cover") else None
-        for page in source.pages:
-            thunk = self.events.get(type_name(page.payload.type_url))
+    def react(self, request: cpb.ReactRequest) -> cpb.ReactResponse:
+        """``PolicyService.React``: the outputs for each event of the handed
+        book, in page order, each naming the event that caused it, as
+        business code returned them, commands and facts in one index space
+        and in order (decision 14.69); none for an undeclared event type, a
+        meta-event or a book with no page. A failing handler fails the whole
+        book."""
+        response = cpb.ReactResponse()
+        book = field_of(request, "events")
+        if book is None:
+            return response
+        cover = field_of(book, "cover")
+        for page in book.pages:
+            event = page_event(page)
+            if event is None:
+                continue
+            thunk = self.events.get(type_name(event.type_url))
             if thunk is None:
                 continue
-            ctx = PageContext(
-                cover, page.sequence, page.meta if page.HasField("meta") else None
-            )
-            outputs = call(ctx, thunk, page.payload, ctx) or []
-            resp.reactions.add(trigger_sequence=page.sequence, outputs=outputs)
-        return resp
+            ctx = PageContext.of(cover, page)
+            answered = call(ctx, thunk, event, ctx)
+            response.outputs.extend(caused_by(answered, ctx.sequence))
+        return response
 
-    def refused(self, refusal: policy_pb2.Refusal) -> policy_pb2.OnRefusedResponse:
-        """``PolicyService.OnRefused``: the translated fact's payload, alone,
-        or no fact when nothing translates the refused command's type."""
-        command = refusal.command
-        thunk = self.refusals.get(type_name(command.page.command.payload.type_url))
-        if thunk is None:
-            return policy_pb2.OnRefusedResponse()
-        ctx = book_context(command)
-        payload = as_any(call(PageContext(ctx.cover), thunk, refusal, ctx))
-        fact = types_pb2.CommandBook(
-            page=types_pb2.CommandPage(fact=types_pb2.Fact(payload=payload))
-        )
-        return policy_pb2.OnRefusedResponse(fact=fact)
+    def react_to_refusal(self, refused: types_pb2.RefusedCommand) -> cpb.ReactResponse:
+        """``PolicyService.ReactToRefusal``: the one refusal callback run on
+        the refused command's payload and the destination's refusal,
+        answering as React does (decision 14.140): its outputs, in order,
+        each caused by the trigger event (14.141). A failing callback, or a
+        refusal it raises, is a policy bug. With no callback,
+        ``ANGZARR_REASON_NO_REFUSAL_HANDLER`` naming the refused command's
+        type URL (C-0670)."""
+        payload, refusal, context = refused_parts(refused)
+        if self.refused is None:
+            raise no_refusal_handler(payload)
+        answered = call(context.trigger, self.refused, payload, refusal, context)
+        return cpb.ReactResponse(outputs=caused_by(answered, context.trigger.sequence))
