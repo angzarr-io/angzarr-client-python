@@ -26,6 +26,9 @@ from angzarr_client._pb import (
 from angzarr_client._pb import (
     Query as QueryProto,
 )
+from angzarr_client._pb import (
+    Sequence as SequenceProto,
+)
 from angzarr_client.helpers import (
     UNKNOWN_DOMAIN,
     uuid_to_proto,
@@ -53,7 +56,7 @@ class TestEventBookW:
     def test_next_sequence_returns_value(self) -> None:
         """next_sequence returns the next_sequence field."""
         proto = EventBookProto()
-        proto.next_sequence = 5
+        proto.next_sequence.sequence = 5
         wrapper = EventBook(proto)
         assert wrapper.next_sequence() == 5
 
@@ -65,16 +68,16 @@ class TestEventBookW:
     def test_pages_returns_wrapped_list(self) -> None:
         """pages returns event pages as wrapped EventPage instances."""
         proto = EventBookProto()
-        page1 = EventPageProto(sequence=1)
-        page2 = EventPageProto(sequence=2)
+        page1 = EventPageProto(sequence=SequenceProto(sequence=1))
+        page2 = EventPageProto(sequence=SequenceProto(sequence=2))
         proto.pages.extend([page1, page2])
         wrapper = EventBook(proto)
         result = wrapper.pages()
         assert len(result) == 2
         assert isinstance(result[0], EventPage)
         assert isinstance(result[1], EventPage)
-        assert result[0].proto().sequence == 1
-        assert result[1].proto().sequence == 2
+        assert result[0].proto().sequence.sequence == 1
+        assert result[1].proto().sequence.sequence == 2
 
     def test_pages_returns_empty_list_when_none(self) -> None:
         """pages returns empty list for new EventBook."""
@@ -156,7 +159,7 @@ class TestCommandBookW:
     def test_first_command_wraps_the_single_page(self) -> None:
         """first_command wraps the book's one command page."""
         proto = CommandBookProto()
-        proto.page.command.payload.Pack(CoverProto(domain="x"))
+        proto.page.payload.Pack(CoverProto(aggregate="x"))
         first = CommandBook(proto).first_command()
         assert isinstance(first, CommandPage)
         assert first.proto() == proto.page
@@ -174,13 +177,13 @@ class TestCoverW:
 
     def test_constructor_accepts_proto(self) -> None:
         """Wrapper accepts Cover proto in constructor."""
-        proto = CoverProto(domain="test")
+        proto = CoverProto(aggregate="test")
         wrapper = Cover(proto)
         assert wrapper.proto() is proto
 
     def test_domain_returns_domain(self) -> None:
         """domain returns the domain field."""
-        wrapper = Cover(CoverProto(domain="orders"))
+        wrapper = Cover(CoverProto(aggregate="orders"))
         assert wrapper.domain() == "orders"
 
     def test_domain_returns_unknown_for_empty(self) -> None:
@@ -235,13 +238,13 @@ class TestCoverW:
 
     def test_routing_key_returns_domain(self) -> None:
         """routing_key returns the domain."""
-        wrapper = Cover(CoverProto(domain="payments"))
+        wrapper = Cover(CoverProto(aggregate="payments"))
         assert wrapper.routing_key() == "payments"
 
     def test_cache_key_format(self) -> None:
         """cache_key returns edition:domain:root_hex format."""
         test_uuid = PyUUID("12345678-1234-5678-1234-567812345678")
-        proto = CoverProto(domain="inventory")
+        proto = CoverProto(aggregate="inventory")
         proto.root.CopyFrom(uuid_to_proto(test_uuid))
         wrapper = Cover(proto)
         # No edition set → empty prefix
@@ -271,27 +274,27 @@ class TestEventPageW:
 
     def test_constructor_accepts_proto(self) -> None:
         """Wrapper accepts EventPage proto in constructor."""
-        proto = EventPageProto(sequence=5)
+        proto = EventPageProto(sequence=SequenceProto(sequence=5))
         wrapper = EventPage(proto)
         assert wrapper.proto() is proto
 
     def test_decode_typed_returns_message(self) -> None:
         """decode_typed returns decoded message when class matches the page's type URL."""
-        cover = CoverProto(domain="test", edition="abc")
-        proto = EventPageProto(sequence=1)
-        proto.payload.Pack(cover)
+        cover = CoverProto(aggregate="test", edition="abc")
+        proto = EventPageProto(sequence=SequenceProto(sequence=1))
+        proto.event.Pack(cover)
         wrapper = EventPage(proto)
 
         result = wrapper.decode_typed(CoverProto)
         assert result is not None
-        assert result.domain == "test"
+        assert result.aggregate == "test"
         assert result.edition == "abc"
 
     def test_decode_typed_returns_none_for_mismatch(self) -> None:
         """decode_typed returns None when the page's type URL doesn't match the class."""
-        cover = CoverProto(domain="test")
-        proto = EventPageProto(sequence=1)
-        proto.payload.Pack(cover)
+        cover = CoverProto(aggregate="test")
+        proto = EventPageProto(sequence=SequenceProto(sequence=1))
+        proto.event.Pack(cover)
         wrapper = EventPage(proto)
 
         # Mismatch: page carries Cover, ask for EventBookProto.
@@ -300,28 +303,28 @@ class TestEventPageW:
 
     def test_decode_typed_returns_none_when_no_event(self) -> None:
         """decode_typed returns None when the page has no event payload."""
-        wrapper = EventPage(EventPageProto(sequence=1))
+        wrapper = EventPage(EventPageProto(sequence=SequenceProto(sequence=1)))
         result = wrapper.decode_typed(CoverProto)
         assert result is None
 
     def test_decode_typed_raises_decode_error_for_undecodable_payload(self) -> None:
         """A payload whose type matches but whose bytes do not decode raises
         the decoder's DecodeError: it is no mismatch, so no None."""
-        proto = EventPageProto(sequence=1)
-        proto.payload.type_url = "type.googleapis.com/io.angzarr.v1.Cover"
-        proto.payload.value = b"\xff\xff\xff\xff"
+        proto = EventPageProto(sequence=SequenceProto(sequence=1))
+        proto.event.type_url = "type.googleapis.com/io.angzarr.v1.Cover"
+        proto.event.value = b"\xff\xff\xff\xff"
         with pytest.raises(DecodeError):
             EventPage(proto).decode_typed(CoverProto)
 
     def test_decode_typed_propagates_an_unpack_failure(self, monkeypatch) -> None:
         """Whatever Unpack raises reaches the caller: nothing is swallowed."""
-        proto = EventPageProto(sequence=1)
-        proto.payload.Pack(CoverProto(domain="x"))
+        proto = EventPageProto(sequence=SequenceProto(sequence=1))
+        proto.event.Pack(CoverProto(aggregate="x"))
 
         def boom(self, _msg):
             raise RuntimeError("decoding failed")
 
-        monkeypatch.setattr(type(proto.payload), "Unpack", boom)
+        monkeypatch.setattr(type(proto.event), "Unpack", boom)
         with pytest.raises(RuntimeError, match="decoding failed"):
             EventPage(proto).decode_typed(CoverProto)
 
@@ -329,9 +332,9 @@ class TestEventPageW:
         self, monkeypatch
     ) -> None:
         """Unpack returning False is a mismatch: None, never an empty message."""
-        proto = EventPageProto(sequence=1)
-        proto.payload.Pack(CoverProto(domain="x"))
-        monkeypatch.setattr(type(proto.payload), "Unpack", lambda self, _msg: False)
+        proto = EventPageProto(sequence=SequenceProto(sequence=1))
+        proto.event.Pack(CoverProto(aggregate="x"))
+        monkeypatch.setattr(type(proto.event), "Unpack", lambda self, _msg: False)
         assert EventPage(proto).decode_typed(CoverProto) is None
 
 
@@ -357,9 +360,9 @@ class TestCommandResponseW:
     def test_events_book_returns_wrapped_event_book(self) -> None:
         """events_book returns EventBook when present."""
         proto = CommandResponseProto()
-        proto.events.next_sequence = 5
-        page = proto.events.pages.add()
-        page.sequence = 1
+        proto.accepted.events.next_sequence.sequence = 5
+        page = proto.accepted.events.pages.add()
+        page.sequence.sequence = 1
         wrapper = CommandResult(proto)
         book = wrapper.events_book()
         assert book is not None
@@ -374,10 +377,10 @@ class TestCommandResponseW:
     def test_events_returns_wrapped_pages_when_present(self) -> None:
         """events returns event pages as wrapped EventPage instances."""
         proto = CommandResponseProto()
-        page1 = proto.events.pages.add()
-        page1.sequence = 1
-        page2 = proto.events.pages.add()
-        page2.sequence = 2
+        page1 = proto.accepted.events.pages.add()
+        page1.sequence.sequence = 1
+        page2 = proto.accepted.events.pages.add()
+        page2.sequence.sequence = 2
         wrapper = CommandResult(proto)
         result = wrapper.events()
         assert len(result) == 2
@@ -398,27 +401,27 @@ class TestEventBookWAdditional:
 
     def test_is_empty_false_with_pages(self) -> None:
         proto = EventBookProto()
-        proto.pages.add().sequence = 1
+        proto.pages.add().sequence.sequence = 1
         assert EventBook(proto).is_empty() is False
 
     def test_last_page_returns_last(self) -> None:
         proto = EventBookProto()
-        proto.pages.add().sequence = 1
-        proto.pages.add().sequence = 7
+        proto.pages.add().sequence.sequence = 1
+        proto.pages.add().sequence.sequence = 7
         page = EventBook(proto).last_page()
         assert page is not None
-        assert page.proto().sequence == 7
+        assert page.proto().sequence.sequence == 7
 
     def test_last_page_none_when_empty(self) -> None:
         assert EventBook(EventBookProto()).last_page() is None
 
     def test_first_page_returns_first(self) -> None:
         proto = EventBookProto()
-        proto.pages.add().sequence = 3
-        proto.pages.add().sequence = 9
+        proto.pages.add().sequence.sequence = 3
+        proto.pages.add().sequence.sequence = 9
         page = EventBook(proto).first_page()
         assert page is not None
-        assert page.proto().sequence == 3
+        assert page.proto().sequence.sequence == 3
 
     def test_first_page_none_when_empty(self) -> None:
         assert EventBook(EventBookProto()).first_page() is None
@@ -454,7 +457,7 @@ class TestCommandBookWAdditional:
 
     def test_first_command_returns_the_page(self) -> None:
         proto = CommandBookProto()
-        proto.page.command.SetInParent()
+        proto.page.SetInParent()
         assert CommandBook(proto).first_command() is not None
 
     def test_first_command_none_when_empty(self) -> None:
@@ -592,38 +595,49 @@ class TestEventPageWAdditional:
     """Additional EventPage coverage."""
 
     def test_sequence_num_returns_page_sequence(self) -> None:
-        proto = EventPageProto(sequence=17)
+        proto = EventPageProto(sequence=SequenceProto(sequence=17))
         assert EventPage(proto).sequence_num() == 17
 
     def test_sequence_num_zero_when_unset(self) -> None:
         assert EventPage(EventPageProto()).sequence_num() == 0
 
     def test_type_url_returns_url(self) -> None:
-        proto = EventPageProto(sequence=1)
-        proto.payload.Pack(CoverProto(domain="x"))
+        proto = EventPageProto(sequence=SequenceProto(sequence=1))
+        proto.event.Pack(CoverProto(aggregate="x"))
         url = EventPage(proto).type_url()
         assert url is not None and url.endswith("/io.angzarr.v1.Cover")
 
     def test_type_url_none_when_no_event(self) -> None:
-        assert EventPage(EventPageProto(sequence=1)).type_url() is None
+        assert (
+            EventPage(EventPageProto(sequence=SequenceProto(sequence=1))).type_url()
+            is None
+        )
 
     def test_payload_returns_bytes(self) -> None:
-        proto = EventPageProto(sequence=1)
-        proto.payload.Pack(CoverProto(domain="x"))
+        proto = EventPageProto(sequence=SequenceProto(sequence=1))
+        proto.event.Pack(CoverProto(aggregate="x"))
         payload = EventPage(proto).payload()
         assert isinstance(payload, (bytes, bytearray))
 
     def test_payload_none_when_no_event(self) -> None:
-        assert EventPage(EventPageProto(sequence=1)).payload() is None
+        assert (
+            EventPage(EventPageProto(sequence=SequenceProto(sequence=1))).payload()
+            is None
+        )
 
     def test_decode_typed_returns_message(self) -> None:
-        proto = EventPageProto(sequence=1)
-        proto.payload.Pack(CoverProto(domain="zzz"))
+        proto = EventPageProto(sequence=SequenceProto(sequence=1))
+        proto.event.Pack(CoverProto(aggregate="zzz"))
         result = EventPage(proto).decode_typed(CoverProto)
-        assert result is not None and result.domain == "zzz"
+        assert result is not None and result.aggregate == "zzz"
 
     def test_decode_typed_none_when_no_event(self) -> None:
-        assert EventPage(EventPageProto(sequence=1)).decode_typed(CoverProto) is None
+        assert (
+            EventPage(EventPageProto(sequence=SequenceProto(sequence=1))).decode_typed(
+                CoverProto
+            )
+            is None
+        )
 
 
 class TestCommandPageWAdditional:
@@ -631,36 +645,26 @@ class TestCommandPageWAdditional:
 
     def test_type_url_returns_url(self) -> None:
         proto = CommandPageProto()
-        proto.command.payload.Pack(CoverProto(domain="x"))
-        url = CommandPage(proto).type_url()
-        assert url is not None and url.endswith("/io.angzarr.v1.Cover")
-
-    def test_type_url_reads_the_fact_arm(self) -> None:
-        proto = CommandPageProto()
-        proto.fact.payload.Pack(CoverProto(domain="x"))
+        proto.payload.Pack(CoverProto(aggregate="x"))
         url = CommandPage(proto).type_url()
         assert url is not None and url.endswith("/io.angzarr.v1.Cover")
 
     def test_type_url_none_when_no_body(self) -> None:
         assert CommandPage(CommandPageProto()).type_url() is None
 
-    def test_type_url_none_when_body_has_no_payload(self) -> None:
+    def test_type_url_none_when_page_has_no_payload(self) -> None:
+        """A page carrying only its ids (no payload) has no type URL: the
+        payload's presence, not the page's, decides."""
         proto = CommandPageProto()
-        proto.command.SetInParent()
+        proto.command_id.value = b"\x01" * 16
         assert CommandPage(proto).type_url() is None
 
     def test_payload_returns_bytes(self) -> None:
         proto = CommandPageProto()
-        proto.command.payload.Pack(CoverProto(domain="x"))
+        proto.payload.Pack(CoverProto(aggregate="x"))
         assert (
-            CommandPage(proto).payload() == CoverProto(domain="x").SerializeToString()
-        )
-
-    def test_payload_reads_the_fact_arm(self) -> None:
-        proto = CommandPageProto()
-        proto.fact.payload.Pack(CoverProto(domain="y"))
-        assert (
-            CommandPage(proto).payload() == CoverProto(domain="y").SerializeToString()
+            CommandPage(proto).payload()
+            == CoverProto(aggregate="x").SerializeToString()
         )
 
     def test_payload_none_when_no_body(self) -> None:
@@ -673,35 +677,39 @@ class TestWrapperAttributeAccess:
     def test_event_book_w_delegates_proto_fields(self) -> None:
         """EventBook allows access to proto fields via wrapper."""
         proto = EventBookProto()
-        proto.next_sequence = 10
+        proto.next_sequence.sequence = 10
         wrapper = EventBook(proto)
         # Direct proto access still works
-        assert wrapper.proto().next_sequence == 10
+        assert wrapper.proto().next_sequence.sequence == 10
 
     def test_cover_w_delegates_proto_fields(self) -> None:
         """Cover allows access to proto fields via wrapper."""
-        proto = CoverProto(domain="test", edition="abc")
+        proto = CoverProto(aggregate="test", edition="abc")
         wrapper = Cover(proto)
         # Direct proto access still works
-        assert wrapper.proto().domain == "test"
+        assert wrapper.proto().aggregate == "test"
         assert wrapper.proto().edition == "abc"
 
 
 class TestPageSelectionAndEditionEdges:
     def test_edition_none_when_present_but_unnamed(self) -> None:
-        proto = CoverProto(domain="orders", edition="")
+        proto = CoverProto(aggregate="orders", edition="")
         assert proto.HasField("edition")
         assert Cover(proto).edition() is None
 
     def test_last_page_is_final_of_three(self) -> None:
         proto = EventBookProto()
-        proto.pages.extend([EventPageProto(sequence=s) for s in (1, 2, 3)])
+        proto.pages.extend(
+            [EventPageProto(sequence=SequenceProto(sequence=s)) for s in (1, 2, 3)]
+        )
         last = EventBook(proto).last_page()
         assert last is not None
-        assert last.proto().sequence == 3
+        assert last.proto().sequence.sequence == 3
 
     def test_command_response_events_wrap_each_page(self) -> None:
         proto = CommandResponseProto()
-        proto.events.pages.extend([EventPageProto(sequence=s) for s in (7, 8)])
+        proto.accepted.events.pages.extend(
+            [EventPageProto(sequence=SequenceProto(sequence=s)) for s in (7, 8)]
+        )
         events = CommandResult(proto).events()
-        assert [e.proto().sequence for e in events] == [7, 8]
+        assert [e.proto().sequence.sequence for e in events] == [7, 8]
