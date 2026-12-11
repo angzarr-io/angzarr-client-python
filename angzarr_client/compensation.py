@@ -19,26 +19,22 @@ loops::
 
     compensation = (
         Compensation(
-            failed=lambda state, reason: ShipmentFailed(reason=reason),
+            failed=lambda state, reason: WorkFailed(reason=reason),
             rolled_back=lambda state: state.failed,
         )
         .step(
-            "reserve stock",
-            completed_by=ReservationRecorded,
-            undoes=ReleaseStock,
+            "hold",
+            completed_by=HoldRecorded,
+            undoes=HoldReleased,
             recorded=lambda state: (
-                ReservationRecorded(reservation_id=state.reservation_id)
-                if state.reservation_id
-                else None
+                HoldRecorded(hold_id=state.hold_id) if state.hold_id else None
             ),
-            undo=lambda done: fact(
-                inventory_root, ReleaseStock(reservation_id=done.reservation_id)
-            ),
+            undo=lambda done: fact(holder_root, HoldReleased(hold_id=done.hold_id)),
         )
     )
     # the work cannot finish: the failed event, and the completed steps'
     # undos to send, newest first
-    reaction = compensation.rollback(state, "payment declined")
+    reaction = compensation.rollback(state, "declined")
 
 Which message undoes which step is known only here, so registering a step
 checks its undo's target (the owner's ruling Q10): one declared a command
