@@ -19,15 +19,21 @@ if TYPE_CHECKING:
 
     from .builder import CommandBuilder, QueryBuilder
 from ._pb import (
+    Accepted,
+    AcceptedSync,
     CommandBook,
     CommandHandlerCoordinatorServiceStub,
     CommandResult,
     CommandSyncResult,
     CorrelationQuery,
+    Cover,
     EventBook,
     EventQueryServiceStub,
     HandleSyncRequest,
+    ListStreamsRequest,
     Query,
+    RecordSyncRequest,
+    ReferenceBook,
 )
 
 
@@ -254,6 +260,25 @@ class QueryClient:
             stream=True,
         )
 
+    def list_streams(
+        self, aggregate: str | None = None, timeout: float | None = None
+    ) -> list[Cover]:
+        """Every stream, or only ``aggregate``'s
+        (EventQueryService.ListStreams): one Cover (aggregate, edition,
+        root) per stream, in the store's order. A caller not allowed to
+        list is refused PERMISSION_DENIED (:class:`GRPCError`), never
+        answered an empty list.
+
+        Args:
+            aggregate: Only this aggregate's streams; None lists every
+                aggregate's.
+            timeout: Optional per-call deadline in seconds.
+        """
+        request = ListStreamsRequest(aggregate=aggregate)
+        return _invoke(
+            self._stub.ListStreams, request, timeout=timeout, metadata=[], stream=True
+        )
+
     def query(self, domain: str, root: PyUUID) -> QueryBuilder:
         """Start building a query for a specific aggregate."""
         from .builder import QueryBuilder
@@ -369,6 +394,35 @@ class CommandHandlerClient:
         md = correlated_metadata(command.page.correlation_id)
         request = HandleSyncRequest(command=command, projectors=list(projectors))
         return _invoke(self._stub.HandleSync, request, timeout=timeout, metadata=md)
+
+    def record(self, fact: ReferenceBook, timeout: float | None = None) -> Accepted:
+        """Record one fact on its stream (CommandHandlerCoordinatorService.Record):
+        a fact is always accepted, so the answer is its events and what the
+        coordinator did with this delivery of it (new, or a duplicate of a
+        fact id already recorded); a failure raises :class:`GRPCError`.
+
+        Args:
+            fact: The fact and the stream it is for.
+            timeout: Optional per-call deadline in seconds.
+
+        Attaches ``x-correlation-id`` metadata from
+        ``fact.page.correlation_id``.
+        """
+        md = correlated_metadata(fact.page.correlation_id)
+        return _invoke(self._stub.Record, fact, timeout=timeout, metadata=md)
+
+    def record_sync(
+        self,
+        fact: ReferenceBook,
+        timeout: float | None = None,
+        projectors: tuple[str, ...] = (),
+    ) -> AcceptedSync:
+        """Record one fact and wait for the synchronous projectors named in
+        ``projectors`` (CommandHandlerCoordinatorService.RecordSync): as
+        :meth:`record`, with one projection per projector named."""
+        md = correlated_metadata(fact.page.correlation_id)
+        request = RecordSyncRequest(fact=fact, projectors=list(projectors))
+        return _invoke(self._stub.RecordSync, request, timeout=timeout, metadata=md)
 
     def command(self, domain: str, root: PyUUID) -> CommandBuilder:
         """Start building a command for an existing aggregate."""
@@ -506,6 +560,29 @@ class DomainClient:
         """Send a command and wait for its decision and the synchronous
         projectors (see :meth:`CommandHandlerClient.handle_sync`)."""
         return self.command_handler.handle_sync(command, timeout=timeout)
+
+    def record(self, fact: ReferenceBook, timeout: float | None = None) -> Accepted:
+        """Record one fact (see :meth:`CommandHandlerClient.record`)."""
+        return self.command_handler.record(fact, timeout=timeout)
+
+    def record_sync(
+        self,
+        fact: ReferenceBook,
+        timeout: float | None = None,
+        projectors: tuple[str, ...] = (),
+    ) -> AcceptedSync:
+        """Record one fact and wait for the synchronous projectors (see
+        :meth:`CommandHandlerClient.record_sync`)."""
+        return self.command_handler.record_sync(
+            fact, timeout=timeout, projectors=projectors
+        )
+
+    def list_streams(
+        self, aggregate: str | None = None, timeout: float | None = None
+    ) -> list[Cover]:
+        """Every stream, or only ``aggregate``'s (see
+        :meth:`QueryClient.list_streams`)."""
+        return self.query.list_streams(aggregate, timeout=timeout)
 
     def get_event_book(self, query: Query, timeout: float | None = None) -> EventBook:
         """Retrieve a single EventBook for the query — unary RPC.

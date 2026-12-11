@@ -6,15 +6,19 @@ coordinator and query services with their messages
 14.64)."""
 
 from .proto.io.angzarr.transport.distributed.v1.command_handler_pb2 import (
+    Accepted,
+    AcceptedSync,
     CommandResult,
     CommandSyncResult,
     HandleSyncRequest,
+    RecordSyncRequest,
 )
 from .proto.io.angzarr.transport.distributed.v1.command_handler_pb2_grpc import (
     CommandHandlerCoordinatorServiceStub,
 )
 from .proto.io.angzarr.transport.distributed.v1.query_pb2 import (
     CorrelationQuery,
+    ListStreamsRequest,
     Query,
     SequenceRange,
     TemporalQuery,
@@ -31,13 +35,17 @@ from .proto.io.angzarr.v1.types_pb2 import (
     EventBook,
     EventMeta,
     EventPage,
+    FactPage,
     Projection,
+    ReferenceBook,
     Sequence,
     Snapshot,
 )
 
 __all__ = [
     "UUID",
+    "Accepted",
+    "AcceptedSync",
     "ClientProvenance",
     "CommandBook",
     "CommandHandlerCoordinatorServiceStub",
@@ -50,9 +58,13 @@ __all__ = [
     "EventMeta",
     "EventPage",
     "EventQueryServiceStub",
+    "FactPage",
     "HandleSyncRequest",
+    "ListStreamsRequest",
     "Projection",
     "Query",
+    "RecordSyncRequest",
+    "ReferenceBook",
     "Sequence",
     "SequenceRange",
     "Snapshot",
