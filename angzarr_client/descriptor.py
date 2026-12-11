@@ -39,6 +39,7 @@ does not.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 
 from google.protobuf import descriptor_pool
 from google.protobuf.descriptor import FieldDescriptor
@@ -146,6 +147,19 @@ def _state(dispatch, state_type) -> types_pb2.StateDescriptor:
     return types_pb2.StateDescriptor(type_name=_full_name(state))
 
 
+def _process_manager(
+    dispatch, state_type, declares: ProcessManagerDeclares
+) -> types_pb2.ProcessManagerDescriptor:
+    return types_pb2.ProcessManagerDescriptor(
+        aggregate=dispatch.aggregate,
+        state=_state(dispatch, state_type),
+        input_aggregates=list(declares.input_aggregates),
+        starting_types=[_full_name(t) for t in declares.starting_types],
+        sends=[_full_name(t) for t in declares.sends],
+        events=sorted(dispatch.rebuilder.appliers),
+    )
+
+
 def _aggregate(dispatch, state_type) -> types_pb2.AggregateDescriptor:
     commands = [_command(name) for name in sorted(dispatch.commands)]
     facts = [_fact(name) for name in sorted(dispatch.facts)]
@@ -162,14 +176,25 @@ def _aggregate(dispatch, state_type) -> types_pb2.AggregateDescriptor:
     )
 
 
+@dataclass(frozen=True)
+class ProcessManagerDeclares:
+    """What a process manager's descriptor declares that its dispatch table
+    does not hold: ``input_aggregates``, the aggregates whose events it
+    reads; ``starting_types``, the event types that may start an instance;
+    ``sends``, the commands and facts it sends (decision 14.126). Types are
+    message classes or full names (a type URL is cut to its name)."""
+
+    input_aggregates: Iterable[str] = ()
+    starting_types: Iterable = ()
+    sends: Iterable = ()
+
+
 def describe(
     dispatch,
     *,
     rules_version: str | None = None,
     state_type=None,
-    starting_types: Iterable = (),
-    input_aggregates: Iterable[str] = (),
-    sends: Iterable = (),
+    declares: ProcessManagerDeclares | None = None,
 ) -> types_pb2.ComponentDescriptor:
     """The ``ComponentDescriptor`` of ``dispatch``'s component (the module
     docstring says field by field).
@@ -178,13 +203,8 @@ def describe(
     - ``state_type`` (an aggregate or a process manager): the state message
       class, or its full name; defaults to the class the table's rebuilder
       makes.
-    - ``starting_types`` (a process manager): the event types that may start
-      an instance, as message classes or full names (a type URL is cut to
-      its name).
-    - ``input_aggregates`` (a process manager): the aggregates whose events
-      it reads.
-    - ``sends`` (a process manager): the commands and facts it sends, as
-      message classes or full names (decision 14.126).
+    - ``declares`` (a process manager): its input aggregates, starting
+      types and sends (:class:`ProcessManagerDeclares`); none by default.
 
     A table of no component kind raises ``TypeError``.
     """
@@ -201,14 +221,7 @@ def describe(
         descriptor.aggregate.CopyFrom(_aggregate(dispatch, state_type))
     elif kind == _PROCESS_MANAGER:
         descriptor.process_manager.CopyFrom(
-            types_pb2.ProcessManagerDescriptor(
-                aggregate=dispatch.aggregate,
-                state=_state(dispatch, state_type),
-                input_aggregates=list(input_aggregates),
-                starting_types=[_full_name(t) for t in starting_types],
-                sends=[_full_name(t) for t in sends],
-                events=sorted(dispatch.rebuilder.appliers),
-            )
+            _process_manager(dispatch, state_type, declares or ProcessManagerDeclares())
         )
     elif kind == _POLICY:
         descriptor.policy.CopyFrom(

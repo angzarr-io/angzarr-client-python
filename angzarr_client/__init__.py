@@ -32,7 +32,7 @@ from .client import (
     resolve_ch_endpoint,
 )
 from .compensation import Compensation, UndoTargetsCommand
-from .descriptor import describe
+from .descriptor import ProcessManagerDeclares, describe
 from .errors import (
     ClientError,
     CommandRejectedError,
@@ -136,6 +136,7 @@ __all__ = [
     "GRPCError",
     "InvalidArgumentError",
     "InvalidTimestampError",
+    "ProcessManagerDeclares",
     "Query",
     "QueryBuilder",
     "QueryClient",

@@ -25,7 +25,7 @@ import importlib
 import pathlib
 import sys
 
-from angzarr_client import describe
+from angzarr_client import ProcessManagerDeclares, describe
 
 
 class _Recorder:
@@ -85,10 +85,13 @@ def check(project: pathlib.Path, domain: str) -> list[str]:
         recorder = _Recorder()
         main.register(recorder, *logics)
         for dispatch, generated in recorder.added:
+            pm = generated.process_manager
             by_hand = describe(
                 dispatch,
                 rules_version=generated.rules_version,
-                starting_types=generated.starting_types,
+                declares=ProcessManagerDeclares(
+                    pm.input_aggregates, pm.starting_types, pm.sends
+                ),
             )
             if by_hand != generated:
                 problems.append(

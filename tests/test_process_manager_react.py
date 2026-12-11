@@ -224,14 +224,16 @@ def test_describe_takes_what_a_process_manager_reads_and_sends():
     # Its table, as Rust's, holds no input aggregates or sends: they are
     # its descriptor's, given to describe() (a hand-written descriptor) or
     # generated.
-    from angzarr_client import describe
+    from angzarr_client import ProcessManagerDeclares, describe
 
     pm = _fulfillment()
     descriptor = describe(
         pm,
-        input_aggregates=["order"],
-        sends=[order_pb2.ReserveStock, "orders.v1.StockHoldRequested"],
-        starting_types=[order_pb2.OrderPlaced],
+        declares=ProcessManagerDeclares(
+            input_aggregates=["order"],
+            starting_types=[order_pb2.OrderPlaced],
+            sends=[order_pb2.ReserveStock, "orders.v1.StockHoldRequested"],
+        ),
     )
     assert descriptor.WhichOneof("kind") == "process_manager"
     described = descriptor.process_manager
