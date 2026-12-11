@@ -1,6 +1,17 @@
 """The router: one business process hosts one component (decision 14.19),
-and the router hands each delivery to it, refusing a delivery for a kind it
-does not host."""
+and the router hands each delivery to it, on the component contract's
+messages (``io.angzarr.component.v1``, decision 14.118):
+
+- ``Handle`` (a command) and ``Record`` (a fact; decision 14.121) to the
+  aggregate;
+- ``React`` (one stream's book of events) and ``ReactToRefusal`` (one
+  refusal of a command it sent) to the policy or the process manager;
+- ``Project`` (one stream's run) to the projector.
+
+A delivery for a kind it does not host is ``ANGZARR_REASON_NO_COMPONENT_OF_KIND``;
+a router hosting nothing ``ANGZARR_REASON_NO_HANDLERS_REGISTERED``; a second
+component ``ANGZARR_REASON_DUPLICATE_COMPONENT``, naming the one registered and
+the one refused."""
 
 from __future__ import annotations
 
@@ -24,10 +35,6 @@ _POLICY = types_pb2.COMPONENT_KIND_POLICY
 _PROJECTOR = types_pb2.COMPONENT_KIND_PROJECTOR
 
 
-def _kind_name(kind: int) -> str:
-    return types_pb2.ComponentKind.Name(kind).removeprefix("COMPONENT_KIND_")
-
-
 class Router:
     """Hosts one component's dispatch table: an aggregate, a process
     manager, a policy or a projector. Registration is not safe for
@@ -47,17 +54,27 @@ class Router:
     def __exit__(self, *_exc) -> None:
         self.close()
 
+    @property
+    def component(self):
+        """The hosted dispatch table, None when it hosts none."""
+        return self._component
+
+    def refuse_another(self, refused: str) -> CodedError:
+        """``ANGZARR_REASON_DUPLICATE_COMPONENT``: the component registered
+        and the one refused."""
+        held = self._component
+        return CodedError(
+            DUPLICATE_COMPONENT,
+            extras={
+                reason_args.REGISTERED: held.name if held is not None else "",
+                reason_args.REFUSED: refused,
+            },
+        )
+
     def _register(self, dispatch) -> None:
         with self._lock:
-            held = self._component
-            if held is not None:
-                raise CodedError(
-                    DUPLICATE_COMPONENT,
-                    extras={
-                        reason_args.COMPONENT: held.name,
-                        reason_args.COMPONENT_KIND: _kind_name(held.kind),
-                    },
-                )
+            if self._component is not None:
+                raise self.refuse_another(dispatch.name)
             self._component = dispatch
 
     register_aggregate = _register
@@ -65,28 +82,42 @@ class Router:
     register_policy = _register
     register_projector = _register
 
-    def _hosted(self, *kinds: int):
+    def _hosted(self, kind: int):
         component = self._component
         if component is None:
             raise CodedError(NO_HANDLERS_REGISTERED)
-        if component.kind not in kinds:
+        if component.kind != kind:
             raise CodedError(NO_COMPONENT_OF_KIND)
         return component
 
-    def dispatch(self, request: types_pb2.ContextualCommand):
-        """``CommandHandlerService.Handle``: a command or a fact for the
-        hosted aggregate or process manager."""
-        return self._hosted(_AGGREGATE, _PROCESS_MANAGER).handle(request)
+    def dispatch_handle(self, request):
+        """``CommandHandlerService.Handle``: a command for the aggregate."""
+        return self._hosted(_AGGREGATE).handle(request)
 
-    def dispatch_policy(self, source: types_pb2.EventBook):
-        """``PolicyService.Handle``: a source book for the hosted policy."""
-        return self._hosted(_POLICY).handle(source)
+    def dispatch_record(self, request):
+        """``CommandHandlerService.Record``: a fact for the aggregate."""
+        return self._hosted(_AGGREGATE).record(request)
 
-    def dispatch_refusal(self, refusal):
-        """``PolicyService.OnRefused``: a refusal of the hosted policy's
-        command."""
-        return self._hosted(_POLICY).refused(refusal)
+    def dispatch_react(self, request):
+        """``PolicyService.React``: one stream's book for the policy."""
+        return self._hosted(_POLICY).react(request)
 
-    def dispatch_projector(self, book: types_pb2.EventBook):
-        """``ProjectorService.Handle``: a book for the hosted projector."""
-        return self._hosted(_PROJECTOR).handle(book)
+    def dispatch_react_to_refusal(self, request):
+        """``PolicyService.ReactToRefusal``: a RefusedCommand for the
+        policy."""
+        return self._hosted(_POLICY).react_to_refusal(request)
+
+    def dispatch_pm_react(self, request):
+        """``ProcessManagerService.React``: one stream's book, with the
+        instance's history, for the process manager."""
+        return self._hosted(_PROCESS_MANAGER).react(request)
+
+    def dispatch_pm_react_to_refusal(self, request):
+        """``ProcessManagerService.ReactToRefusal``: a refusal, with the
+        instance's history, for the process manager."""
+        return self._hosted(_PROCESS_MANAGER).react_to_refusal(request)
+
+    def dispatch_project(self, request):
+        """``ProjectorService.Project``: one stream's run for the
+        projector."""
+        return self._hosted(_PROJECTOR).project(request)

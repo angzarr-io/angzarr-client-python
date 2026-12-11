@@ -1,14 +1,14 @@
-"""What business code is handed: the context of the input it handles, the
-place of the page it folds, a stale command's conflict, a fact's record;
-and the fold every component shares (decision 14.40: the starting state,
-then every page given, in order)."""
+"""What business code is handed: the context of the command or fact it
+handles (:class:`CommandContext`), the place of the page it folds or reacts
+to (:class:`PageContext`); and the fold every component shares (decision
+14.40: the starting state, then every page given, in order)."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from google.protobuf import any_pb2
 from google.protobuf.message import DecodeError, Message
@@ -17,6 +17,7 @@ from ..proto.io.angzarr.v1 import reason_args, types_pb2
 from .errors import (
     PERSISTED_EVENT_CORRUPT,
     CodedError,
+    Refused,
     any_decode_error,
     as_cause,
     escaped,
@@ -27,6 +28,10 @@ from .errors import (
 # An applier, or a projector's fold: (state, event Any, its PageContext).
 Applier = Callable[[object, any_pb2.Any, "PageContext"], None]
 
+# The fully-qualified name of a tombstone's event (what a purge leaves of a
+# stream; types.proto, StreamClosed).
+TOMBSTONE = types_pb2.StreamClosed.DESCRIPTOR.full_name
+
 
 def as_any(msg) -> any_pb2.Any:
     """``msg`` itself when it is an Any, otherwise ``msg`` packed."""
@@ -35,7 +40,7 @@ def as_any(msg) -> any_pb2.Any:
 
 def decode(message_type, data: bytes):
     """``data`` decoded as ``message_type``, or
-    ``ROUTER_REASON_ANY_DECODE_FAILED``."""
+    ``ANGZARR_REASON_ANY_DECODE_FAILED``."""
     msg = message_type()
     try:
         msg.ParseFromString(data)
@@ -44,130 +49,217 @@ def decode(message_type, data: bytes):
     return msg
 
 
-def _field(msg, name: str):
+def field_of(msg, name: str):
+    """``msg``'s message field ``name``, or None when it is unset."""
     return getattr(msg, name) if msg.HasField(name) else None
 
 
-class Conflict:
-    """A stale command's conflict under AGGREGATE_HANDLES: the window of
-    pages the command did not see (from its expected sequence on) and the
-    nonce delivered with it. The handler settles the window by calling
-    :meth:`resolve_conflicts`; the router reports the nonce it was passed
-    and the coordinator judges it (decision 14.42)."""
+def sequence_at(sequence: int) -> types_pb2.Sequence:
+    """The Sequence of an unsplit event at plain ``sequence``."""
+    return types_pb2.Sequence(sequence=sequence)
 
-    __slots__ = ("_resolved", "nonce", "window")
 
-    def __init__(self, window: Iterable, nonce: bytes):
-        self.window = list(window)
-        self.nonce = bytes(nonce)
-        self._resolved = b""
+def plain(sequence: types_pb2.Sequence | None) -> int:
+    """The plain sequence of ``sequence``, 0 when unset."""
+    return 0 if sequence is None else sequence.sequence
 
-    def resolve_conflicts(self, window, nonce: bytes) -> None:
-        """Declare the window settled with ``nonce`` (decision 12.7's
-        ``resolve_conflicts(window, nonce)``)."""
-        del window
-        self._resolved = bytes(nonce)
 
-    @property
-    def resolved_nonce(self) -> bytes:
-        """The nonce the handler settled with; empty when it did not."""
-        return self._resolved
+def page_event(page: types_pb2.EventPage) -> any_pb2.Any | None:
+    """The aggregate event of a page: its body's ``event`` arm. A framework
+    meta-event (the ``meta_event`` arm, decision 14.106) is never business
+    code's, so it has none."""
+    return page.event if page.WhichOneof("body") == "event" else None
+
+
+def is_tombstone(page: types_pb2.EventPage) -> bool:
+    """Whether ``page`` is a tombstone, a purge's StreamClosed."""
+    event = page_event(page)
+    return event is not None and type_name(event.type_url) == TOMBSTONE
+
+
+def next_sequence(book: types_pb2.EventBook | None) -> int:
+    """The next sequence of a stream, from its EventBook: the plain sequence
+    of ``next_sequence``, which the framework computes on load; 0 for no
+    book."""
+    if book is None or not book.HasField("next_sequence"):
+        return 0
+    return book.next_sequence.sequence
+
+
+@dataclass(frozen=True)
+class Live:
+    """What of a book counts as history: the part after its latest tombstone
+    (a purge's). A tombstone marks that events were here once; what was
+    folded before it is gone, so the stream has no prior events until one
+    follows it, and a starting state older than it is gone with the rest.
+    The kernel's own fold of a stream, kept so the evidence a handler is
+    given agrees."""
+
+    snapshot: types_pb2.Snapshot | None
+    pages: list
+
+    @classmethod
+    def of(cls, book: types_pb2.EventBook) -> Live:
+        pages = list(book.pages)
+        snapshot = field_of(book, "snapshot")
+        closed = [i for i, page in enumerate(pages) if is_tombstone(page)]
+        if not closed:
+            return cls(snapshot, pages)
+        at = closed[-1]
+        tombstone = plain(field_of(pages[at], "sequence"))
+        if snapshot is not None and plain(field_of(snapshot, "sequence")) <= tombstone:
+            snapshot = None
+        return cls(snapshot, pages[at + 1 :])
+
+    def had_events(self) -> bool:
+        """Whether the stream has events (or a starting state) since its
+        latest tombstone."""
+        return bool(self.pages) or self.snapshot is not None
 
 
 @dataclass
 class CommandContext:
-    """What a command, fact or refusal handler is handed beside its input:
-    the historical evidence (``next_sequence``, ``had_prior_events``), the
-    cover it handles, the resolved Handling (``expected_sequence``,
-    ``conflict_resolution``; ``conflict`` under AGGREGATE_HANDLES only), the
-    input's identity as delivered, and when the input was accepted
-    (``recorded_at``, decision 14.37)."""
+    """What a command or fact handler is handed beside its input and rebuilt
+    state: the full angzarr context, read-only (decision 46, Q1), from the
+    request the coordinator delivered.
+
+    - ``next_sequence``: the stream's head (``EventBook.next_sequence``).
+    - ``had_prior_events``: whether the history carried any (pages or a
+      starting state): state factories produce non-default zero states, so
+      business code cannot infer existence from state.
+    - ``cover``: the input's cover (aggregate, root, edition).
+    - ``arm``: ``"command"`` (Handle) or ``"fact"`` (Record; decision 14.121).
+    - ``provenance``: the input's provenance as delivered (decision 14.119):
+      a command's ClientProvenance (its Handling, already judged) or
+      Produced; a fact's FactOrigin or Produced. None on a malformed page.
+    - ``input_id``: a command's ``command_id`` or a fact's ``fact_id``.
+    - ``correlation_id``: the input's correlation, as delivered.
+    - ``recorded_at``: when the input was accepted (decision 14.37).
+    - ``window``: an AGGREGATE_HANDLES command's window
+      (``HandleRequest.window``; decision 14.122), the stream's events
+      after the expected sequence its client decided against; empty at the
+      head, for any other command and for a fact.
+    """
 
     next_sequence: int = 0
     had_prior_events: bool = False
     cover: types_pb2.Cover | None = None
-    expected_sequence: int = 0
-    conflict_resolution: int = types_pb2.CONFLICT_RESOLUTION_UNSPECIFIED
-    conflict: Conflict | None = None
-    command_id: types_pb2.UUID | None = None
+    arm: str = "command"
+    provenance: Message | None = None
+    input_id: types_pb2.UUID | None = None
     correlation_id: types_pb2.UUID | None = None
-    fact_origin: types_pb2.FactOrigin | None = None
     recorded_at: object | None = None
+    window: list = field(default_factory=list)
 
     def event_meta(self, rules_version: str) -> types_pb2.EventMeta:
         """The metadata every event of this decision is stamped with
-        (types.proto, EventMeta), under ``rules_version``: its causation
-        (the input's command id), its fact origin and correlation, and the
-        instant it is recorded at. The coordinator stamps the events it
-        keeps with it; the router folds the decision's own events with it,
-        so an applier reads at decide time what replay hands it."""
+        (types.proto, EventMeta), under ``rules_version``: its causation, the
+        input's arm with its id and its provenance, a client's without its
+        Handling, which is never persisted (decisions 14.102 and 14.127);
+        its correlation; and the instant it is recorded at. The coordinator
+        stamps the events it keeps with it; the router folds the decision's
+        own events with it, so an applier reads at decide time what replay
+        hands it."""
         meta = types_pb2.EventMeta(rules_version=rules_version)
-        for name, value in (
-            ("command_id", self.command_id),
-            ("fact", self.fact_origin),
-            ("correlation_id", self.correlation_id),
-            ("recorded_at", self.recorded_at),
-        ):
-            if value is not None:
-                getattr(meta, name).CopyFrom(value)
+        if self.arm == "fact":
+            cause = meta.fact
+            if self.input_id is not None:
+                cause.fact_id.CopyFrom(self.input_id)
+            self._fact_provenance(cause)
+        else:
+            cause = meta.command
+            if self.input_id is not None:
+                cause.command_id.CopyFrom(self.input_id)
+            self._command_provenance(cause)
+        cause.SetInParent()
+        if self.correlation_id is not None:
+            meta.correlation_id.CopyFrom(self.correlation_id)
+        if self.recorded_at is not None:
+            meta.recorded_at.CopyFrom(self.recorded_at)
         return meta
 
+    def _command_provenance(self, cause: types_pb2.CommandCause) -> None:
+        if isinstance(self.provenance, types_pb2.ClientProvenance):
+            cause.client.SetInParent()
+        elif isinstance(self.provenance, types_pb2.Produced):
+            cause.produced.CopyFrom(self.provenance)
 
-def book_context(book: types_pb2.CommandBook, next_sequence: int = 0) -> CommandContext:
-    """The CommandContext of an input's CommandBook: its cover, resolved
-    Handling (the expected sequence defaults to ``next_sequence``) and
-    identity."""
-    handling, page = book.handling, book.page
-    expected = _field(handling, "expected_sequence")
+    def _fact_provenance(self, cause: types_pb2.FactCause) -> None:
+        if isinstance(self.provenance, types_pb2.FactOrigin):
+            cause.external.CopyFrom(self.provenance)
+        elif isinstance(self.provenance, types_pb2.Produced):
+            cause.produced.CopyFrom(self.provenance)
+
+
+def _over(history: types_pb2.EventBook | None) -> dict:
+    return {
+        "next_sequence": next_sequence(history),
+        "had_prior_events": history is not None and Live.of(history).had_events(),
+    }
+
+
+def _provenance(page) -> Message | None:
+    arm = page.WhichOneof("provenance")
+    return None if arm is None else getattr(page, arm)
+
+
+def command_context(request) -> CommandContext:
+    """The context a command handler of ``request`` (a HandleRequest) is
+    handed, from the request alone, whole."""
+    book = field_of(request, "command")
+    page = field_of(book, "page") if book is not None else None
+    history = field_of(request, "history")
     return CommandContext(
-        next_sequence=next_sequence,
-        cover=_field(book, "cover"),
-        expected_sequence=next_sequence if expected is None else expected,
-        conflict_resolution=handling.conflict_resolution,
-        command_id=_field(page, "command_id"),
-        correlation_id=_field(page, "correlation_id"),
-        fact_origin=_field(page, "fact_origin"),
+        cover=field_of(book, "cover") if book is not None else None,
+        arm="command",
+        provenance=_provenance(page) if page is not None else None,
+        input_id=field_of(page, "command_id") if page is not None else None,
+        correlation_id=field_of(page, "correlation_id") if page is not None else None,
+        recorded_at=field_of(request, "recorded_at"),
+        window=list(request.window),
+        **_over(history),
+    )
+
+
+def fact_context(request) -> CommandContext:
+    """The context a fact handler of ``request`` (a RecordRequest) is handed:
+    as :func:`command_context`, with the fact's provenance and ``fact_id``,
+    and no window."""
+    book = field_of(request, "fact")
+    page = field_of(book, "page") if book is not None else None
+    history = field_of(request, "history")
+    return CommandContext(
+        cover=field_of(book, "cover") if book is not None else None,
+        arm="fact",
+        provenance=_provenance(page) if page is not None else None,
+        input_id=field_of(page, "fact_id") if page is not None else None,
+        correlation_id=field_of(page, "correlation_id") if page is not None else None,
+        recorded_at=field_of(request, "recorded_at"),
+        **_over(history),
     )
 
 
 @dataclass(frozen=True)
-class FactRecord:
-    """What a fact handler records for one fact: the fact itself (as
-    received, or annotated), then the events that flag it. Each is a
-    message or an Any."""
-
-    fact: object
-    flags: tuple = ()
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "flags", tuple(self.flags))
-
-    @classmethod
-    def as_received(cls, fact) -> FactRecord:
-        """The record of ``fact`` as received, with no flags."""
-        return cls(fact)
-
-    def book(self) -> types_pb2.EventBook:
-        """The events this record records: the fact, then its flags."""
-        payloads = [self.fact, *self.flags]
-        return types_pb2.EventBook(
-            pages=[types_pb2.EventPage(payload=as_any(p)) for p in payloads]
-        )
-
-
-@dataclass(frozen=True)
 class PageContext:
-    """Where the input a handler handles sits: its book's cover (None when
-    it carries none), the page's sequence and meta. A command handler sees
-    its command's cover; an applier or projector fold its event's book cover
-    and sequence; a policy handler the source cover and its trigger's
-    sequence. An applier sees an event's meta as its coordinator stamps it,
-    at decide time (the decision's own events, folded with
-    :meth:`CommandContext.event_meta`) and on replay alike."""
+    """Where the event a handler folds or reacts to sits: its book's cover
+    (None when it carries none), the page's sequence (a Sequence, with its
+    part when an upcast split it) and its meta (None when it carries none).
+    An applier sees an event's meta as its coordinator stamps it, at decide
+    time (the decision's own events, folded with
+    :meth:`CommandContext.event_meta`) and on replay alike. A policy reads
+    its trigger's correlation here (decision 14.36)."""
 
     cover: types_pb2.Cover | None = None
-    sequence: int = 0
+    sequence: types_pb2.Sequence = field(default_factory=types_pb2.Sequence)
     meta: types_pb2.EventMeta | None = None
+
+    @classmethod
+    def of(cls, cover: types_pb2.Cover | None, page: types_pb2.EventPage) -> PageContext:
+        """The context of ``page``, a page of a book with ``cover``."""
+        sequence = types_pb2.Sequence()
+        if page.HasField("sequence"):
+            sequence.CopyFrom(page.sequence)
+        return cls(cover, sequence, field_of(page, "meta"))
 
 
 _CURRENT_PAGE: ContextVar[PageContext | None] = ContextVar(
@@ -207,17 +299,17 @@ def state_type_url(state: Message) -> str:
     return "/" + state.DESCRIPTOR.full_name
 
 
-def start_state(factory: Callable[[], Message], book: types_pb2.EventBook) -> Message:
-    """A fresh state, holding the delivered starting state when the book
-    carries one (the snapshot the coordinator chose, decision 14.40)."""
+def start_state(factory: Callable[[], Message], snapshot) -> Message:
+    """A fresh state, holding the delivered starting state when there is one
+    (the snapshot the coordinator chose, decision 14.40)."""
     state = factory()
-    if book.snapshot.HasField("state"):
+    if snapshot is not None and snapshot.HasField("state"):
         try:
-            state.ParseFromString(book.snapshot.state.value)
+            state.ParseFromString(snapshot.state.value)
         except DecodeError:
             raise CodedError(
                 PERSISTED_EVENT_CORRUPT,
-                extras={reason_args.TYPE_URL: book.snapshot.state.type_url},
+                extras={reason_args.TYPE_URL: snapshot.state.type_url},
             ) from None
     return state
 
@@ -225,29 +317,60 @@ def start_state(factory: Callable[[], Message], book: types_pb2.EventBook) -> Me
 def fold(state, pages, cover, appliers: dict[str, Applier], code: str) -> None:
     """Fold every page whose type has an applier into ``state``, in order;
     a failing applier fails the fold as ``code``
-    (``ROUTER_REASON_FOLD_FAILED`` or ``ROUTER_REASON_FOLD_FAILED_EMITTED``),
-    naming the page and its cause."""
+    (``ANGZARR_REASON_FOLD_FAILED`` or
+    ``ANGZARR_REASON_FOLD_FAILED_EMITTED``), naming the page and its cause.
+    A meta-event and a type with no applier are skipped."""
     for page in pages:
-        applier = appliers.get(type_name(page.payload.type_url))
+        event = page_event(page)
+        if event is None:
+            continue
+        applier = appliers.get(type_name(event.type_url))
         if applier is None:
             continue
-        ctx = PageContext(cover, page.sequence, _field(page, "meta"))
+        ctx = PageContext.of(cover, page)
         try:
             with handling(ctx):
-                applier(state, page.payload, ctx)
+                applier(state, event, ctx)
         except Exception as exc:  # noqa: BLE001 - the fold's cause, coded
             args = {
-                reason_args.SEQUENCE: str(page.sequence),
-                reason_args.TYPE_URL: page.payload.type_url,
+                reason_args.SEQUENCE: str(ctx.sequence.sequence),
+                reason_args.TYPE_URL: event.type_url,
                 reason_args.STATE_TYPE_URL: state_type_url(state),
             }
             raise CodedError(code, extras={**args, **as_cause(exc)}) from None
 
 
+def emitted_pages(events, next_seq: int, meta: types_pb2.EventMeta) -> list:
+    """``events`` (payloads a handler answered, not yet persisted), each seen
+    as it will be persisted: an EventPage at the sequence it will be given
+    (``next_seq`` onward, in order) with the ``meta`` its coordinator will
+    stamp."""
+    return [
+        types_pb2.EventPage(
+            event=event, meta=meta, sequence=sequence_at(next_seq + offset)
+        )
+        for offset, event in enumerate(events)
+    ]
+
+
 def call(ctx: PageContext, handler: Callable, *args):
-    """Run business code under ``ctx``, answering what escapes it coded."""
+    """Run business code that may not refuse under ``ctx``, answering what
+    escapes it coded (:func:`escaped`)."""
     try:
         with handling(ctx):
             return handler(*args)
+    except Exception as exc:  # noqa: BLE001 - every escape is answered, coded
+        raise escaped(exc) from None
+
+
+def call_command(ctx: PageContext, handler: Callable, *args):
+    """Run a command handler (or one of its steps) under ``ctx``: its answer,
+    or the :class:`Refused` it raised, returned, not raised; anything else
+    that escapes it raised coded (:func:`escaped`)."""
+    try:
+        with handling(ctx):
+            return handler(*args)
+    except Refused as refusal:
+        return refusal
     except Exception as exc:  # noqa: BLE001 - every escape is answered, coded
         raise escaped(exc) from None

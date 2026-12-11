@@ -1,66 +1,103 @@
-"""An aggregate's (or a process manager's) dispatch: ``CommandHandlerService.
-Handle`` over a ContextualCommand the coordinator built well formed.
+"""An aggregate's dispatch: ``CommandHandlerService.Handle`` (a command) and
+``Record`` (a fact; two verbs, decision 14.121), over the component
+contract's messages (``io.angzarr.component.v1``, decision 14.118).
 
-The router routes the input by type URL, folds the starting state and every
-page it is given, runs decide (a command) or ingest (a fact, or a refusal of
-a command this component sent), folds what that recorded, and answers the
-events, the state after them and the build version, with a stale command's
-conflict report for the coordinator to judge (decision 14.42). It never
-upcasts (14.39), loads a snapshot (14.40), admits, guards an envelope or
-judges a conflict.
+The router routes the input by type URL in its verb's own table, before the
+state is rebuilt (an unknown command reports
+``ANGZARR_REASON_UNKNOWN_COMMAND_TYPE``, not whatever the rebuild would
+surface); folds the starting state and every page of the history it is
+given; runs the handler and every continuation of its :class:`Emit`, as one
+decision (decision 14.104), each step's events folded in, seen as they will
+be persisted, before the next runs; and answers OK (decision 14.124):
+accepted, with the events (payloads only, in order; the coordinator wraps
+and stamps them) and the state after them, or refused, with the command's
+typed refusal (:class:`~.errors.Refused`). Either carries the build version.
+Every outcome with no business answer is a :class:`~.errors.CodedError`.
+
+It never upcasts (14.39), loads a snapshot (14.40), admits, deduplicates,
+judges an expected sequence or a conflict (14.122), or guards an envelope
+(14.42). An AGGREGATE_HANDLES command's window is handed to its handler as
+:attr:`~.context.CommandContext.window`. A process manager is an event
+handler, not an aggregate (decision 14.118): it is
+:class:`~.process_manager.ProcessManagerDispatch`.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 from google.protobuf import any_pb2
 
-from ..proto.io.angzarr.v1 import command_handler_pb2, reason_args, types_pb2
+from ..proto.io.angzarr.component.v1 import command_handler_pb2 as cpb
+from ..proto.io.angzarr.v1 import types_pb2
 from .context import (
     Applier,
     CommandContext,
-    Conflict,
-    FactRecord,
+    Live,
     PageContext,
-    book_context,
-    call,
-    decode,
+    as_any,
+    call_command,
+    command_context,
+    emitted_pages,
+    fact_context,
+    field_of,
     fold,
     start_state,
     type_name,
 )
 from .errors import (
-    CONFLICT_RESOLUTION_UNSUPPORTED,
     FOLD_FAILED,
     FOLD_FAILED_EMITTED,
     NO_FACT_HANDLER,
-    NO_REFUSAL_HANDLER,
     UNKNOWN_COMMAND_TYPE,
-    CodedError,
+    Refused,
+    pack,
     unknown_type,
 )
 
-# Business code's shapes. ``state`` is a fresh instance of the state message.
-#   command:  (cmd Any, state, CommandContext) -> EventBook | None
-#   fact:     (fact Any, state, CommandContext) -> FactRecord
-#   refused:  (CommandRefused, state, CommandContext) -> FactRecord
-#   changed:  (before, after) -> the conflict units whose values differ
-CommandThunk = Callable[[any_pb2.Any, object, CommandContext], object]
-FactThunk = Callable[[any_pb2.Any, object, CommandContext], FactRecord]
-RefusedThunk = Callable[[types_pb2.CommandRefused, object, CommandContext], FactRecord]
-ChangedThunk = Callable[[object, object], list]
+# A continuation step: run on the state with every earlier event of the
+# decision folded in, it answers an Emit (or a list of events) of its own.
+Step = Callable[[object, CommandContext], object]
 
-_COMMUTATIVE = types_pb2.CONFLICT_RESOLUTION_COMMUTATIVE
-_AGGREGATE_HANDLES = types_pb2.CONFLICT_RESOLUTION_AGGREGATE_HANDLES
-_REFUSED = types_pb2.CommandRefused.DESCRIPTOR.full_name
+
+@dataclass
+class Emit:
+    """What a command or fact handler returns (decision 14.104): events
+    (messages or Anys), applied in order, and optionally a continuation
+    (``then``) run on the state with them folded in, which returns an Emit
+    of its own, and so on. All of it is ONE decision: a refusal from the
+    handler or any step refuses it all, a bug fails it all, and what is
+    accepted is every step's events, in order, as one list. There is no
+    step cap. A handler may return a plain list of events (no
+    continuation) or None (nothing)."""
+
+    events: list = field(default_factory=list)
+    then: Step | None = None
+
+    @classmethod
+    def of(cls, *events) -> Emit:
+        """These events, in order, and no continuation."""
+        return cls(list(events))
+
+
+def _emit(answer) -> Emit:
+    if isinstance(answer, Emit):
+        return answer
+    if answer is None:
+        return Emit()
+    if isinstance(answer, Iterable) and not isinstance(answer, (str, bytes)):
+        return Emit(list(answer))
+    return Emit([answer])
 
 
 @dataclass
 class Rebuilder:
     """How events fold into a component's state: the state message's
-    factory and one applier per fully-qualified event type."""
+    factory and one applier per fully-qualified event type. The state's
+    codec is the state message's own protobuf encoding: a delivered starting
+    state is decoded into it, and every answer carries it packed (decision
+    14.12)."""
 
     factory: Callable[[], object]
     appliers: dict[str, Applier] = field(default_factory=dict)
@@ -78,56 +115,61 @@ class Rebuilder:
         self.appliers[full_name] = thunk
         return self
 
+    def rebuild(self, history):
+        """The state ``history`` (an EventBook, or None) folds to: its live
+        starting state, else fresh state, then every live page in order
+        (:class:`~.context.Live`)."""
+        if history is None:
+            return self.factory()
+        live = Live.of(history)
+        state = start_state(self.factory, live.snapshot)
+        fold(state, live.pages, field_of(history, "cover"), self.appliers, FOLD_FAILED)
+        return state
 
-def _book(events) -> types_pb2.EventBook:
-    return types_pb2.EventBook() if events is None else events
+    def apply_emitted(self, state, events, cover, next_seq: int, meta) -> None:
+        """Fold ``events`` a handler answered into ``state``, each seen as it
+        will be persisted (:func:`~.context.emitted_pages`); a failure is
+        ``ANGZARR_REASON_FOLD_FAILED_EMITTED``."""
+        pages = emitted_pages(events, next_seq, meta)
+        fold(state, pages, cover, self.appliers, FOLD_FAILED_EMITTED)
 
 
-def _copy(state):
-    copied = type(state)()
-    copied.CopyFrom(state)
-    return copied
+# Business code's shapes. ``state`` is the rebuilt state message.
+#   command:  (cmd Any, state, CommandContext) -> Emit | list | None,
+#             or raises Refused
+#   fact:     (fact Any, state, CommandContext) -> Emit | list | None
+CommandThunk = Callable[[any_pb2.Any, object, CommandContext], object]
+FactThunk = Callable[[any_pb2.Any, object, CommandContext], object]
 
 
 @dataclass
 class AggregateDispatch:
-    """One aggregate's dispatch table: its name, domain and rebuilder, its
-    command, fact and refusal handlers by fully-qualified type, the build
-    version it reports, and the ``changed`` resolver COMMUTATIVE needs."""
+    """One aggregate's dispatch table: its name, its aggregate, its
+    rebuilder, its command and fact handlers by fully-qualified type, and
+    the build version it reports."""
 
     name: str
-    domain: str
+    aggregate: str
     rebuilder: Rebuilder
     commands: dict[str, CommandThunk] = field(default_factory=dict)
     facts: dict[str, FactThunk] = field(default_factory=dict)
-    refusals: dict[str, RefusedThunk] = field(default_factory=dict)
     rules_version: str = ""
-    changed: ChangedThunk | None = None
 
     kind = types_pb2.COMPONENT_KIND_AGGREGATE
 
     def on_command(self, full_name: str, thunk: CommandThunk) -> AggregateDispatch:
-        """Register the handler of one command type."""
+        """Register the handler of one command type: it answers an
+        :class:`Emit` or raises the command's typed
+        :class:`~.errors.Refused`."""
         self.commands[full_name] = thunk
         return self
 
     def on_fact(self, full_name: str, thunk: FactThunk) -> AggregateDispatch:
-        """Register the handler of one fact type: it returns the
-        :class:`FactRecord` to record and is never refused."""
+        """Register the handler of one fact type: it records the fact
+        (typically as its first event, possibly with events that flag it).
+        A fact is never refused: a refusal raised by its handling is a bug
+        whose cause is the refusal's key."""
         self.facts[full_name] = thunk
-        return self
-
-    def on_refused(self, command: str, thunk: RefusedThunk) -> AggregateDispatch:
-        """Register ``on_refused_<Command>``: the handler of the
-        pass-through ``CommandRefused`` of a ``command`` this component
-        sent, returning the :class:`FactRecord` to record."""
-        self.refusals[command] = thunk
-        return self
-
-    def with_commutative(self, changed: ChangedThunk) -> AggregateDispatch:
-        """Allow COMMUTATIVE: ``changed(before, after)`` names the conflict
-        units whose values differ between two states."""
-        self.changed = changed
         return self
 
     def with_rules_version(self, version: str) -> AggregateDispatch:
@@ -135,87 +177,59 @@ class AggregateDispatch:
         self.rules_version = version
         return self
 
-    def handle(self, request: types_pb2.ContextualCommand):
-        """``CommandHandlerService.Handle``: one ContextualCommand in, its
-        CommandHandlerResponse out, or the CodedError that refuses it."""
-        page = request.command.page
-        arm = page.WhichOneof("body") or "command"
-        payload = getattr(page, arm).payload
-        events = request.events
-        mode = request.command.handling.conflict_resolution
-        if arm == "fact":
-            decide = self._ingest(payload)
-        else:
-            decide = self._decide(payload)
-            if mode == _COMMUTATIVE and self.changed is None:
-                raise CodedError(CONFLICT_RESOLUTION_UNSUPPORTED)
-        ctx = book_context(request.command, events.next_sequence)
-        ctx.had_prior_events = bool(events.pages) or events.HasField("snapshot")
-        ctx.recorded_at = (
-            request.recorded_at if request.HasField("recorded_at") else None
-        )
-
-        appliers = self.rebuilder.appliers
-        cover = events.cover if events.HasField("cover") else None
-        state = start_state(self.rebuilder.factory, events)
-        pages = list(events.pages)
-        seen = sum(1 for p in pages if p.sequence < ctx.expected_sequence)
-        fold(state, pages[:seen], cover, appliers, FOLD_FAILED)
-        before = _copy(state) if mode == _COMMUTATIVE else None
-        fold(state, pages[seen:], cover, appliers, FOLD_FAILED)
-        if mode == _AGGREGATE_HANDLES:
-            ctx.conflict = Conflict(pages[seen:], request.conflict_nonce)
-
-        out = call(PageContext(ctx.cover), decide, state, ctx)
-        head = _copy(state) if before is not None else None
-        # The decision's own events fold as they will be persisted: at the
-        # sequences they will get, with the meta the coordinator will stamp.
-        meta = ctx.event_meta(self.rules_version)
-        emitted = [types_pb2.EventPage() for _ in out.pages]
-        for offset, (copy, page) in enumerate(zip(emitted, out.pages)):
-            copy.CopyFrom(page)
-            copy.sequence = events.next_sequence + offset
-            copy.meta.CopyFrom(meta)
-        fold(state, emitted, cover, appliers, FOLD_FAILED_EMITTED)
-
-        resp = command_handler_pb2.CommandHandlerResponse(
-            events=out, rules_version=self.rules_version
-        )
-        resp.events.snapshot.state.Pack(state, type_url_prefix="/")
-        if ctx.conflict is not None:
-            resp.conflict.resolved_nonce = ctx.conflict.resolved_nonce
-        if head is not None:
-            window = call(PageContext(), self.changed, before, head)
-            mine = call(PageContext(), self.changed, head, state)
-            resp.conflict.window_units.extend(window)
-            resp.conflict.command_units.extend(mine)
-        return resp
-
-    def _decide(self, payload: any_pb2.Any):
+    def handle(self, request: cpb.HandleRequest) -> cpb.HandleResponse:
+        """``CommandHandlerService.Handle``: accepted with the events and the
+        state after them, or refused with the typed refusal."""
+        payload = request.command.page.payload
         thunk = self.commands.get(type_name(payload.type_url))
         if thunk is None:
             raise unknown_type(UNKNOWN_COMMAND_TYPE, payload.type_url)
-        return lambda state, ctx: _book(thunk(payload, state, ctx))
+        ctx = command_context(request)
+        answer, state = self._decide(thunk, payload, field_of(request, "history"), ctx)
+        response = cpb.HandleResponse(rules_version=self.rules_version)
+        if isinstance(answer, Refused):
+            response.refused.CopyFrom(answer.packed)
+        else:
+            response.accepted.events.extend(answer)
+            response.accepted.state.CopyFrom(pack(state))
+        return response
 
-    def _ingest(self, payload: any_pb2.Any):
-        fq = type_name(payload.type_url)
-        thunk = self.facts.get(fq)
-        if thunk is not None:
-            return lambda state, ctx: thunk(payload, state, ctx).book()
-        if fq != _REFUSED:
+    def record(self, request: cpb.RecordRequest) -> cpb.RecordResponse:
+        """``CommandHandlerService.Record``: as :meth:`handle` for a fact,
+        answering accepted only: a refusal is a bug."""
+        payload = request.fact.page.payload
+        thunk = self.facts.get(type_name(payload.type_url))
+        if thunk is None:
             raise unknown_type(NO_FACT_HANDLER, payload.type_url)
-        refused = decode(types_pb2.CommandRefused, payload.value)
-        command_type = refused.command.page.command.payload.type_url
-        on_refused = self.refusals.get(type_name(command_type))
-        if on_refused is None:
-            raise CodedError(
-                NO_REFUSAL_HANDLER, extras={reason_args.COMMAND_TYPE: command_type}
-            )
-        return lambda state, ctx: on_refused(refused, state, ctx).book()
+        ctx = fact_context(request)
+        answer, state = self._decide(thunk, payload, field_of(request, "history"), ctx)
+        if isinstance(answer, Refused):
+            raise answer.as_bug()
+        response = cpb.RecordResponse(rules_version=self.rules_version)
+        response.accepted.events.extend(answer)
+        response.accepted.state.CopyFrom(pack(state))
+        return response
 
-
-class ProcessManagerDispatch(AggregateDispatch):
-    """A process manager's dispatch table: a domain fed commands by
-    policies (decision 14.31), dispatched as an aggregate is."""
-
-    kind = types_pb2.COMPONENT_KIND_PROCESS_MANAGER
+    def _decide(self, thunk, payload, history, ctx: CommandContext):
+        """Rebuild the state, then run ``thunk`` and its Emit to its end as
+        one decision. Answers (every step's events, or the Refused of the
+        step that refused) beside the state with every accepted event
+        folded in."""
+        state = self.rebuilder.rebuild(history)
+        cover = (field_of(history, "cover") if history is not None else None) or ctx.cover
+        meta = ctx.event_meta(self.rules_version)
+        page = PageContext(ctx.cover)
+        answered: list[any_pb2.Any] = []
+        step: Step = lambda state, ctx: thunk(payload, state, ctx)  # noqa: E731
+        while True:
+            answer = call_command(page, step, state, ctx)
+            if isinstance(answer, Refused):
+                return answer, state
+            emit = _emit(answer)
+            events = [as_any(event) for event in emit.events]
+            at = ctx.next_sequence + len(answered)
+            self.rebuilder.apply_emitted(state, events, cover, at, meta)
+            answered.extend(events)
+            if emit.then is None:
+                return answered, state
+            step = emit.then
