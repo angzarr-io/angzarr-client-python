@@ -53,11 +53,10 @@ def _full_name(message: Any) -> str:
 
 def _is_command(message: Any) -> bool:
     """Whether ``message`` (a protobuf message class or descriptor) is
-    declared a command: a ``(command)`` entry without ``fact``."""
+    declared a command (its ``(command)`` option), which may be refused, not
+    a fact (its ``(fact)`` option; decision 14.119)."""
     options = getattr(message, "DESCRIPTOR", message).GetOptions()
-    if not options.HasExtension(options_pb2.command):
-        return False
-    return not options.Extensions[options_pb2.command].fact
+    return options.HasExtension(options_pb2.command)
 
 
 @dataclass(frozen=True)

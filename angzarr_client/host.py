@@ -4,36 +4,34 @@ binding over gRPC, next to the gRPC health service.
 One business process hosts exactly one component (an aggregate, process
 manager, policy or projector) for its one coordinator; a second registration
 is not hosted, and the host refuses to start, naming both
-(``ROUTER_REASON_DUPLICATE_COMPONENT``). The host knows framework concepts
+(``ANGZARR_REASON_DUPLICATE_COMPONENT``). The host knows framework concepts
 only. An application registers its component (a generated
 ``new_<component>_dispatch(handler)`` table, or a hand-built one) and,
 optionally, its own gRPC services; the host exposes:
 
 - ``ComponentService``: Describe, answered with the ComponentDescriptor
-  angzarr-cli generated for the component, given with it, unchanged
-  (decision 14.42). The coordinator pulls it and validates it; the host
-  never calls its coordinator. The component carries the binary's build version, given as
-  ``ComponentHost(rules_version=...)``, and its descriptor must carry the
-  same: the host refuses one of another version when it is registered
-  (``HOST_REASON_DESCRIPTOR_RULES_VERSION_MISMATCH``), and a projector
-  naming no domain it reads (``HOST_REASON_PROJECTOR_NO_INPUT_DOMAIN``);
-- the component's kind service: ``CommandHandlerService`` (an aggregate or
-  a process manager, a domain: Handle, for commands and facts alike),
-  ``PolicyService`` (Handle and OnRefused) or ``ProjectorService``
-  (Handle);
+  generated for the component, given with it, unchanged (decision 14.42).
+  The coordinator pulls it and checks it; the host never calls its
+  coordinator and checks no descriptor. The component carries the
+  binary's build version, given as ``ComponentHost(rules_version=...)``;
+- the component's kind service (``io.angzarr.component.v1``, decision
+  14.118): ``CommandHandlerService`` (an aggregate: Handle a command,
+  Record a fact; decision 14.121), ``PolicyService`` (React and
+  ReactToRefusal), ``ProcessManagerService`` (React and ReactToRefusal) or
+  ``ProjectorService`` (Project);
 
 An upcaster is its component's sidecar, a process of its own (decision
 14.39): a host given only an upcaster serves ``UpcasterService`` and health,
 and nothing else; a host given a component and an upcaster refuses to start
-(``HOST_REASON_UPCASTER_WITH_COMPONENT``).
+(``ANGZARR_REASON_UPCASTER_WITH_COMPONENT``).
 
 Dispatch is the router's. A coded failure from the router travels as its
 gRPC status, a key and an argument map, never text (decision 14.37): the
 status message is the error's code, and the ``grpc-status-details-bin``
 trailer carries a ``google.rpc.Status`` whose ``ErrorInfo`` has the code as
 its reason and the args as its metadata. Any other exception is
-``ROUTER_REASON_UNHANDLED_HANDLER_ERROR`` with cause
-``ROUTER_REASON_HANDLER_PANICKED``; its text goes to the host's log only.
+``ANGZARR_REASON_UNHANDLED_HANDLER_ERROR`` with cause
+``ANGZARR_REASON_HANDLER_PANICKED``; its text goes to the host's log only.
 
 Health doubles as readiness: every served service (and the overall server,
 ``""``) reports ``NOT_SERVING`` until the readiness supervisor has seen the
@@ -75,13 +73,15 @@ from .proto.io.angzarr.component.v1 import (
     component_pb2_grpc,
     policy_pb2,
     policy_pb2_grpc,
+    process_manager_pb2,
+    process_manager_pb2_grpc,
     projector_pb2,
     projector_pb2_grpc,
     upcaster_pb2,
     upcaster_pb2_grpc,
 )
+from .proto.io.angzarr.component.v1 import upcaster_pb2 as upcast_messages
 from .proto.io.angzarr.v1 import reason_args
-from .proto.io.angzarr.v1 import upcaster_pb2 as upcast_messages
 from .readiness import Probe, TransportProbe, TransportSignal
 from .server import get_transport_config
 
@@ -100,6 +100,9 @@ COMPONENT_SERVICE = component_pb2.DESCRIPTOR.services_by_name[
     "ComponentService"
 ].full_name
 POLICY_SERVICE = policy_pb2.DESCRIPTOR.services_by_name["PolicyService"].full_name
+PROCESS_MANAGER_SERVICE = process_manager_pb2.DESCRIPTOR.services_by_name[
+    "ProcessManagerService"
+].full_name
 PROJECTOR_SERVICE = projector_pb2.DESCRIPTOR.services_by_name[
     "ProjectorService"
 ].full_name
@@ -111,6 +114,7 @@ FRAMEWORK_SERVICES = (
     COMPONENT_SERVICE,
     COMMAND_HANDLER_SERVICE,
     POLICY_SERVICE,
+    PROCESS_MANAGER_SERVICE,
     PROJECTOR_SERVICE,
     UPCASTER_SERVICE,
 )
@@ -161,9 +165,9 @@ class _Dispatcher:
         except Exception as exc:  # noqa: BLE001
             self._log.error("dispatch_failed", error=str(exc))
             failure = CodedError(
-                codes.ROUTER_REASON_UNHANDLED_HANDLER_ERROR,
+                codes.ANGZARR_REASON_UNHANDLED_HANDLER_ERROR,
                 None,
-                {reason_args.CAUSE: codes.ROUTER_REASON_HANDLER_PANICKED},
+                {reason_args.CAUSE: codes.ANGZARR_REASON_HANDLER_PANICKED},
             )
         details = failure.status().SerializeToString()
         context.set_trailing_metadata(((_STATUS_DETAILS_KEY, details),))
@@ -176,7 +180,14 @@ class _CommandHandlerServicer(command_handler_pb2_grpc.CommandHandlerServiceServ
         self._dispatcher = dispatcher
 
     async def Handle(self, request, context):
-        return await self._dispatcher.call(context, self._router.dispatch, request)
+        return await self._dispatcher.call(
+            context, self._router.dispatch_handle, request
+        )
+
+    async def Record(self, request, context):
+        return await self._dispatcher.call(
+            context, self._router.dispatch_record, request
+        )
 
 
 class _ComponentServicer(component_pb2_grpc.ComponentServiceServicer):
@@ -192,14 +203,30 @@ class _PolicyServicer(policy_pb2_grpc.PolicyServiceServicer):
         self._router = router
         self._dispatcher = dispatcher
 
-    async def Handle(self, request, context):
+    async def React(self, request, context):
         return await self._dispatcher.call(
-            context, self._router.dispatch_policy, request
+            context, self._router.dispatch_react, request
         )
 
-    async def OnRefused(self, request, context):
+    async def ReactToRefusal(self, request, context):
         return await self._dispatcher.call(
-            context, self._router.dispatch_refusal, request
+            context, self._router.dispatch_react_to_refusal, request
+        )
+
+
+class _ProcessManagerServicer(process_manager_pb2_grpc.ProcessManagerServiceServicer):
+    def __init__(self, router, dispatcher: _Dispatcher) -> None:
+        self._router = router
+        self._dispatcher = dispatcher
+
+    async def React(self, request, context):
+        return await self._dispatcher.call(
+            context, self._router.dispatch_pm_react, request
+        )
+
+    async def ReactToRefusal(self, request, context):
+        return await self._dispatcher.call(
+            context, self._router.dispatch_pm_react_to_refusal, request
         )
 
 
@@ -208,9 +235,9 @@ class _ProjectorServicer(projector_pb2_grpc.ProjectorServiceServicer):
         self._router = router
         self._dispatcher = dispatcher
 
-    async def Handle(self, request, context):
+    async def Project(self, request, context):
         return await self._dispatcher.call(
-            context, self._router.dispatch_projector, request
+            context, self._router.dispatch_project, request
         )
 
 
@@ -301,10 +328,10 @@ class ComponentHost:
         return self._add(dispatch, descriptor, "policy", POLICY_SERVICE)
 
     def add_process_manager(self, dispatch, descriptor) -> ComponentHost:
-        """Register a process manager's dispatch table and its descriptor:
-        a domain, so it serves CommandHandlerService (decision 14.31)."""
+        """Register a process manager's dispatch table and its descriptor;
+        serves ProcessManagerService (decision 14.118)."""
         return self._add(
-            dispatch, descriptor, "process_manager", COMMAND_HANDLER_SERVICE
+            dispatch, descriptor, "process_manager", PROCESS_MANAGER_SERVICE
         )
 
     def add_projector(self, dispatch, descriptor) -> ComponentHost:
@@ -314,34 +341,10 @@ class ComponentHost:
 
     def _add(self, dispatch, descriptor, kind: str, service: str) -> ComponentHost:
         """Register the host's one component: ``descriptor`` is the
-        ComponentDescriptor angzarr-cli generated for it, which Describe
-        answers unchanged (decision 14.42). Its ``rules_version`` must be
-        the version the component's answers report (the table's own, else
-        the host's ``rules_version``): the coordinator refuses an answer
-        reporting any other, so a mismatch is refused here, at once, with
-        :class:`ConfigurationError` code
-        ``HOST_REASON_DESCRIPTOR_RULES_VERSION_MISMATCH`` (details: component,
-        described, reported), and nothing is registered. A projector must
-        name the domains it reads, in its table (``for_domains``) and its
-        descriptor's ``inputs``: there is no wildcard domain (decision
-        14.53), so one naming none is refused too, code
-        ``HOST_REASON_PROJECTOR_NO_INPUT_DOMAIN`` (details: component;
-        decision 14.55)."""
-        reported = getattr(dispatch, "rules_version", "") or self.rules_version
-        if descriptor.rules_version != reported:
-            raise ConfigurationError(
-                codes.HOST_REASON_DESCRIPTOR_RULES_VERSION_MISMATCH,
-                details={
-                    reason_args.COMPONENT: getattr(dispatch, "name", ""),
-                    reason_args.DESCRIBED: descriptor.rules_version,
-                    reason_args.REPORTED: reported,
-                },
-            )
-        if kind == "projector" and not (dispatch.domains and descriptor.inputs):
-            raise ConfigurationError(
-                codes.HOST_REASON_PROJECTOR_NO_INPUT_DOMAIN,
-                details={reason_args.COMPONENT: dispatch.name},
-            )
+        ComponentDescriptor generated for it, which Describe answers
+        unchanged (decision 14.42). The coordinator checks it (its rules
+        version against every answer's, its kind's required fields); the
+        host does not."""
         if self._claim(dispatch):
             getattr(self.router, f"register_{kind}")(self._versioned(dispatch))
             self._kind = service
@@ -371,7 +374,7 @@ class ComponentHost:
         component's upcaster sidecar (decision 14.39), serving the upcaster
         and health only. Its component's coordinator calls it; a host given
         a component too refuses to start
-        (``HOST_REASON_UPCASTER_WITH_COMPONENT``)."""
+        (``ANGZARR_REASON_UPCASTER_WITH_COMPONENT``)."""
         self._upcaster = upcaster
         return self
 
@@ -407,14 +410,14 @@ class ComponentHost:
         binds a free port, reflected in the returned address."""
         if self._kind is not None and self._upcaster is not None:
             raise ConfigurationError(
-                codes.HOST_REASON_UPCASTER_WITH_COMPONENT,
+                codes.ANGZARR_REASON_UPCASTER_WITH_COMPONENT,
                 details={reason_args.COMPONENT: self._component_name},
             )
         if self._kind is None and self._upcaster is None:
-            raise ConfigurationError(codes.HOST_REASON_NO_COMPONENTS_REGISTERED)
+            raise ConfigurationError(codes.ANGZARR_REASON_NO_COMPONENTS_REGISTERED)
         if self._refused:
             raise ConfigurationError(
-                codes.ROUTER_REASON_DUPLICATE_COMPONENT,
+                codes.ANGZARR_REASON_DUPLICATE_COMPONENT,
                 details={
                     reason_args.REGISTERED: self._component_name,
                     reason_args.REFUSED: ", ".join(self._refused),
@@ -533,6 +536,10 @@ class ComponentHost:
         if self._kind == POLICY_SERVICE:
             policy_pb2_grpc.add_PolicyServiceServicer_to_server(
                 _PolicyServicer(router, dispatcher), server
+            )
+        if self._kind == PROCESS_MANAGER_SERVICE:
+            process_manager_pb2_grpc.add_ProcessManagerServiceServicer_to_server(
+                _ProcessManagerServicer(router, dispatcher), server
             )
         if self._kind == PROJECTOR_SERVICE:
             projector_pb2_grpc.add_ProjectorServiceServicer_to_server(

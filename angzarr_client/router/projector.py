@@ -93,4 +93,6 @@ class ProjectorDispatch:
         if self.finisher is None:
             return cpb.ProjectResponse(projection=pack(projection))
         out = call(PageContext(cover), self.finisher, projection, book)
-        return cpb.ProjectResponse(projection=out if hasattr(out, "type_url") else pack(out))
+        return cpb.ProjectResponse(
+            projection=out if hasattr(out, "type_url") else pack(out)
+        )

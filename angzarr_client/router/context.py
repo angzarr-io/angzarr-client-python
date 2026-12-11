@@ -254,7 +254,9 @@ class PageContext:
     meta: types_pb2.EventMeta | None = None
 
     @classmethod
-    def of(cls, cover: types_pb2.Cover | None, page: types_pb2.EventPage) -> PageContext:
+    def of(
+        cls, cover: types_pb2.Cover | None, page: types_pb2.EventPage
+    ) -> PageContext:
         """The context of ``page``, a page of a book with ``cover``."""
         sequence = types_pb2.Sequence()
         if page.HasField("sequence"):

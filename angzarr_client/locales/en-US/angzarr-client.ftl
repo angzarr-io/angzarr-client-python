@@ -40,7 +40,8 @@ GRPC_ERROR = grpc error
 
 HOST_SERVICE_UNNAMED = an application service needs its full service name
 HOST_ALREADY_STARTED = the host is already started
-DESCRIPTOR_RESOLUTION_UNSPECIFIED = component "{ $component }" lists a conflict resolution of UNSPECIFIED
+CHILD_SOCKET_UNSET = a child needs its socket path in { $input }
+CHILD_SOCKET_NOT_UTF8 = the child's socket path is not UTF-8 (bytes { $input })
 
 ## Process-manager compensation
 

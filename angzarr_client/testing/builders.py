@@ -10,13 +10,13 @@ from google.protobuf.timestamp_pb2 import Timestamp
 
 from .._pb import (
     UUID,
-    Command,
     CommandBook,
     CommandPage,
     Cover,
     EventBook,
     EventMeta,
     EventPage,
+    Sequence,
 )
 from ..helpers import TYPE_URL_PREFIX
 from ..helpers import now as _now
@@ -59,7 +59,7 @@ def make_cover(domain: str, root: bytes) -> Cover:
         Cover proto with domain and root set (covers carry no correlation:
         it is recorded per page)
     """
-    return Cover(domain=domain, root=UUID(value=root))
+    return Cover(aggregate=domain, root=UUID(value=root))
 
 
 def make_event_page(
@@ -76,7 +76,9 @@ def make_event_page(
         EventPage proto, recorded now
     """
     return EventPage(
-        payload=event, sequence=sequence, meta=EventMeta(recorded_at=_now())
+        event=event,
+        sequence=Sequence(sequence=sequence),
+        meta=EventMeta(recorded_at=_now()),
     )
 
 
@@ -99,12 +101,14 @@ def make_event_book(
     return EventBook(
         cover=cover,
         pages=pages,
-        next_sequence=next_sequence if next_sequence is not None else len(pages),
+        next_sequence=Sequence(
+            sequence=next_sequence if next_sequence is not None else len(pages)
+        ),
     )
 
 
 def make_command_page(command: ProtoAny) -> CommandPage:
-    """Create a CommandPage whose Command arm carries ``command``.
+    """Create a client's CommandPage carrying ``command``.
 
     Args:
         command: The packed command (ProtoAny)
@@ -112,7 +116,9 @@ def make_command_page(command: ProtoAny) -> CommandPage:
     Returns:
         CommandPage proto
     """
-    return CommandPage(command=Command(payload=command))
+    page = CommandPage(payload=command)
+    page.client.SetInParent()
+    return page
 
 
 def make_command_book(cover: Cover, command: ProtoAny) -> CommandBook:

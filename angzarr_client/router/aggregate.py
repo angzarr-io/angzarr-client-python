@@ -216,11 +216,13 @@ class AggregateDispatch:
         step that refused) beside the state with every accepted event
         folded in."""
         state = self.rebuilder.rebuild(history)
-        cover = (field_of(history, "cover") if history is not None else None) or ctx.cover
+        cover = (
+            field_of(history, "cover") if history is not None else None
+        ) or ctx.cover
         meta = ctx.event_meta(self.rules_version)
         page = PageContext(ctx.cover)
         answered: list[any_pb2.Any] = []
-        step: Step = lambda state, ctx: thunk(payload, state, ctx)  # noqa: E731
+        step: Step = lambda state, ctx: thunk(payload, state, ctx)
         while True:
             answer = call_command(page, step, state, ctx)
             if isinstance(answer, Refused):

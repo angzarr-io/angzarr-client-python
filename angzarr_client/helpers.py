@@ -16,11 +16,11 @@ from google.protobuf.timestamp_pb2 import Timestamp
 
 from ._pb import (
     UUID,
-    Command,
     CommandBook,
     CommandPage,
     Cover,
     EventPage,
+    Sequence,
     SequenceRange,
     TemporalQuery,
 )
@@ -84,16 +84,17 @@ def proto_uuid_to_text(u: UUID | None) -> str:
 
 
 def events_from_response(resp) -> list[EventPage]:
-    """Extract the event pages list from a ``CommandResponse``.
+    """Extract the event pages list from a ``CommandResult`` (or a
+    ``CommandSyncResult``): its accepted events.
 
-    Returns ``[]`` for a missing/empty events book. The wrapper-method
-    equivalent is ``CommandResponse(resp).events()`` (which returns a
-    list of wrapped pages); this free function returns raw protos for
-    the common case where the caller just wants to iterate them.
+    Returns ``[]`` for a refused command or a missing/empty events book.
+    The wrapper-method equivalent is ``CommandResponse(resp).events()``
+    (which returns a list of wrapped pages); this free function returns raw
+    protos for the common case where the caller just wants to iterate them.
     """
-    if resp is None or not resp.HasField("events"):
+    if resp is None or resp.WhichOneof("answer") != "accepted":
         return []
-    return list(resp.events.pages)
+    return list(resp.accepted.events.pages)
 
 
 def decode_event(page: EventPage, full_type_name: str, msg_class: type[T]) -> T | None:
@@ -114,12 +115,12 @@ def decode_event(page: EventPage, full_type_name: str, msg_class: type[T]) -> T 
     ``google.protobuf.message.DecodeError`` is raised, as ``try_unpack``,
     ``unpack`` and ``EventPage.decode_typed`` raise it.
     """
-    if page is None or not page.HasField("payload"):
+    if page is None or page.WhichOneof("body") != "event":
         return None
-    if not type_url_matches(page.payload.type_url, full_type_name):
+    if not type_url_matches(page.event.type_url, full_type_name):
         return None
     msg = msg_class()
-    if not page.payload.Unpack(msg):
+    if not page.event.Unpack(msg):
         return None
     return msg
 
@@ -241,17 +242,19 @@ def parse_timestamp(rfc3339: str) -> Timestamp:
 
 
 def new_cover(domain_name: str, root: PyUUID, edition: str | None = None) -> Cover:
-    """Create a Cover for the stream (domain, edition, root); ``edition``
+    """Create a Cover for the stream (aggregate, edition, root); ``edition``
     None is the main timeline."""
-    cover = Cover(domain=domain_name, root=uuid_to_proto(root))
+    cover = Cover(aggregate=domain_name, root=uuid_to_proto(root))
     if edition is not None:
         cover.edition = edition
     return cover
 
 
 def new_command_page(command: ProtoAny) -> CommandPage:
-    """Create a command page whose Command arm carries ``command``."""
-    return CommandPage(command=Command(payload=command))
+    """Create a client's command page carrying ``command``."""
+    page = CommandPage(payload=command)
+    page.client.SetInParent()
+    return page
 
 
 def new_command_book(cover: Cover, page: CommandPage) -> CommandBook:
@@ -264,15 +267,15 @@ def new_command_book(cover: Cover, page: CommandPage) -> CommandBook:
 
 def range_selection(lower: int, upper: int | None = None) -> SequenceRange:
     """Create a sequence range selection."""
-    r = SequenceRange(lower=lower)
+    r = SequenceRange(lower=Sequence(sequence=lower))
     if upper is not None:
-        r.upper = upper
+        r.upper.CopyFrom(Sequence(sequence=upper))
     return r
 
 
 def temporal_by_sequence(seq: int) -> TemporalQuery:
     """Create a temporal selection as-of a sequence."""
-    return TemporalQuery(as_of_sequence=seq)
+    return TemporalQuery(as_of_sequence=Sequence(sequence=seq))
 
 
 def temporal_by_time(ts: Timestamp) -> TemporalQuery:

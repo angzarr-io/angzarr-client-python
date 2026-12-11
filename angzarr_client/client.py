@@ -21,10 +21,12 @@ if TYPE_CHECKING:
 from ._pb import (
     CommandBook,
     CommandHandlerCoordinatorServiceStub,
-    CommandResponse,
+    CommandResult,
+    CommandSyncResult,
     CorrelationQuery,
     EventBook,
     EventQueryServiceStub,
+    HandleSyncRequest,
     Query,
 )
 
@@ -316,10 +318,12 @@ class CommandHandlerClient:
 
     def handle(
         self, command: CommandBook, timeout: float | None = None
-    ) -> CommandResponse:
+    ) -> CommandResult:
         """Send a command and wait for its decision
-        (CommandHandlerCoordinatorService.Handle, DECISION): the response
-        carries the persisted events; a rejection raises :class:`GRPCError`.
+        (CommandHandlerCoordinatorService.Handle, DECISION): the result is
+        accepted, carrying the persisted events, or refused, carrying the
+        typed refusal, both business answers (decision 14.124); a failure
+        with no business answer raises :class:`GRPCError`.
 
         Args:
             command: The command to execute.
@@ -341,14 +345,18 @@ class CommandHandlerClient:
         _invoke(self._stub.HandleAsync, command, timeout=timeout, metadata=md)
 
     def handle_sync(
-        self, command: CommandBook, timeout: float | None = None
-    ) -> CommandResponse:
+        self,
+        command: CommandBook,
+        timeout: float | None = None,
+        projectors: tuple[str, ...] = (),
+    ) -> CommandSyncResult:
         """Send a command and wait for its decision and the synchronous
-        projectors (CommandHandlerCoordinatorService.HandleSync, SIMPLE): the
-        response carries the persisted events, and ``outcome.projections``
-        (with ``outcome.projector_failures``) the projectors' results."""
+        projectors named in ``projectors``
+        (CommandHandlerCoordinatorService.HandleSync, SIMPLE): accepted,
+        carrying the persisted events and the projections, or refused."""
         md = correlated_metadata(command.page.correlation_id)
-        return _invoke(self._stub.HandleSync, command, timeout=timeout, metadata=md)
+        request = HandleSyncRequest(command=command, projectors=list(projectors))
+        return _invoke(self._stub.HandleSync, request, timeout=timeout, metadata=md)
 
     def command(self, domain: str, root: PyUUID) -> CommandBuilder:
         """Start building a command for an existing aggregate."""
@@ -470,7 +478,7 @@ class DomainClient:
 
     def execute(
         self, command: CommandBook, timeout: float | None = None
-    ) -> CommandResponse:
+    ) -> CommandResult:
         """Send a command and wait for its decision (see
         :meth:`CommandHandlerClient.handle`)."""
         return self.command_handler.handle(command, timeout=timeout)
@@ -482,7 +490,7 @@ class DomainClient:
 
     def execute_sync(
         self, command: CommandBook, timeout: float | None = None
-    ) -> CommandResponse:
+    ) -> CommandSyncResult:
         """Send a command and wait for its decision and the synchronous
         projectors (see :meth:`CommandHandlerClient.handle_sync`)."""
         return self.command_handler.handle_sync(command, timeout=timeout)

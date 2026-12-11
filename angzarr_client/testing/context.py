@@ -7,8 +7,8 @@ particularly useful for Gherkin/BDD scenarios.
 from dataclasses import dataclass, field
 from typing import Any
 
-from .._pb import UUID, Cover, EventBook
-from ..router import Rejection
+from .._pb import UUID, Cover, EventBook, Sequence
+from ..router import Refused
 from .builders import make_event_page, pack_event
 
 
@@ -24,7 +24,7 @@ class ScenarioContext:
         root: Current aggregate root as bytes
         events: List of packed events (ProtoAny) in history
         result: Last command handler result (event or tuple of events)
-        error: Last Rejection if the command was rejected
+        error: Last Refused if the command was refused
         state: Rebuilt aggregate state after applying events
 
     Example:
@@ -38,7 +38,7 @@ class ScenarioContext:
         # When a command runs
         try:
             ctx.result = handler.handle(command, ctx.event_book())
-        except Rejection as e:
+        except Refused as e:
             ctx.error = e
 
         # Then its result reflects the prior event
@@ -54,7 +54,7 @@ class ScenarioContext:
 
     # Last command result
     result: Any = None
-    error: Rejection | None = None
+    error: Refused | None = None
 
     # State after rebuild
     state: Any = None
@@ -73,11 +73,11 @@ class ScenarioContext:
         ]
         return EventBook(
             cover=Cover(
-                domain=self.domain,
+                aggregate=self.domain,
                 root=UUID(value=self.root),
             ),
             pages=pages,
-            next_sequence=len(pages),
+            next_sequence=Sequence(sequence=len(pages)),
         )
 
     def add_event(self, event_msg):

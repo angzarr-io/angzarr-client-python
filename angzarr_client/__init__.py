@@ -23,7 +23,6 @@ from ._metadata import installed_version as _installed_version
 __version__ = _installed_version(__package__)
 del _installed_version
 
-from ._pb import ConflictResolution
 from .builder import CommandBuilder, QueryBuilder
 from .client import (
     CommandHandlerClient,
@@ -92,7 +91,7 @@ from .validation import (
 from .wrappers import (
     CommandBook,
     CommandPage,
-    CommandResponse,
+    CommandResult,
     Cover,
     CoverBearer,
     EventBook,
@@ -121,13 +120,12 @@ __all__ = [
     "CommandHandlerClient",
     "CommandPage",
     "CommandRejectedError",
-    "CommandResponse",
+    "CommandResult",
     # Process-manager compensation
     "Compensation",
     # Component host
     "ComponentHost",
     "ConfigurationError",
-    "ConflictResolution",
     "ConnectionError",
     "Cover",
     "CoverBearer",

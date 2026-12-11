@@ -7,15 +7,15 @@ from google.protobuf.message import Message
 
 from ._args import _as_uuid
 from ._pb import (
-    Command,
     CommandBook,
     CommandPage,
-    CommandResponse,
-    ConflictResolution,
+    CommandResult,
+    CommandSyncResult,
     Cover,
     EventBook,
     EventPage,
     Query,
+    Sequence,
     SequenceRange,
     TemporalQuery,
 )
@@ -48,7 +48,6 @@ class CommandBuilder:
         self._type_url: str | None = None
         self._payload: bytes | None = None
         self._expected_sequence: int | None = None
-        self._conflict_resolution = ConflictResolution.CONFLICT_RESOLUTION_UNSPECIFIED
 
     def with_correlation_id(self, id: PyUUID | str) -> "CommandBuilder":
         """Set the correlation ID for request tracing
@@ -74,18 +73,13 @@ class CommandBuilder:
         return self
 
     def with_expected_sequence(self, sequence: int) -> "CommandBuilder":
-        """Set ``Handling.expected_sequence``: the next sequence of the
-        target stream the command was issued against (0 for a new stream,
-        sent as set). Left unset, nothing is sent and the coordinator stamps
-        the head it decides against."""
+        """Set the client's ``Handling.expected_sequence``: the next
+        sequence of the target stream the command was decided against (0 for
+        a new stream, sent as set). Left unset, the client states none and
+        the command is decided on the current state (decision 14.94). A
+        stale one is judged by the command's own conflict mode (decision
+        14.122)."""
         self._expected_sequence = sequence
-        return self
-
-    def with_conflict_resolution(self, resolution: int) -> "CommandBuilder":
-        """Set ``Handling.conflict_resolution`` (a :class:`ConflictResolution`
-        value): what to do with a stale expected sequence. Left unset, the
-        configured default applies."""
-        self._conflict_resolution = resolution
         return self
 
     def build(self) -> CommandBook:
@@ -102,24 +96,25 @@ class CommandBuilder:
         if self._payload is None:
             raise InvalidArgumentError(codes.COMMAND_PAYLOAD_MISSING)
 
-        cover = Cover(domain=self._domain)
+        cover = Cover(aggregate=self._domain)
         cover.root.CopyFrom(uuid_to_proto(self._root))
 
         page = CommandPage(
-            command=Command(
-                payload=ProtoAny(type_url=self._type_url, value=self._payload)
-            )
+            payload=ProtoAny(type_url=self._type_url, value=self._payload)
         )
+        # A client's command (decision 14.119): its provenance is its
+        # Handling, which holds the expected sequence only.
+        page.client.SetInParent()
+        if self._expected_sequence is not None:
+            page.client.handling.expected_sequence.CopyFrom(
+                Sequence(sequence=self._expected_sequence)
+            )
         if self._correlation_id is not None:
             page.correlation_id.CopyFrom(uuid_to_proto(self._correlation_id))
 
         book = CommandBook()
         book.cover.CopyFrom(cover)
         book.page.CopyFrom(page)
-        if self._expected_sequence is not None:
-            book.handling.expected_sequence = self._expected_sequence
-        if self._conflict_resolution:
-            book.handling.conflict_resolution = self._conflict_resolution
         return book
 
     def execute_async(self) -> None:
@@ -127,12 +122,12 @@ class CommandBuilder:
         (ASYNC; see :meth:`CommandHandlerClient.handle_async`)."""
         self._client.handle_async(self.build())
 
-    def execute(self) -> CommandResponse:
+    def execute(self) -> CommandResult:
         """Build the command and send it (DECISION: the response carries the
         persisted events)."""
         return self._client.handle(self.build())
 
-    def execute_sync(self) -> CommandResponse:
+    def execute_sync(self) -> CommandSyncResult:
         """Build the command and send it, waiting for the synchronous
         projectors too (SIMPLE; see :meth:`CommandHandlerClient.handle_sync`)."""
         return self._client.handle_sync(self.build())
@@ -184,7 +179,7 @@ class QueryBuilder:
         `builder.rs:165` single-slot semantics (PARITY_AUDIT.md
         finding #23).
         """
-        self._range = SequenceRange(lower=lower)
+        self._range = SequenceRange(lower=Sequence(sequence=lower))
         self._temporal = None
         return self
 
@@ -193,7 +188,9 @@ class QueryBuilder:
 
         Last-selection-wins (see :meth:`range`).
         """
-        self._range = SequenceRange(lower=lower, upper=upper)
+        self._range = SequenceRange(
+            lower=Sequence(sequence=lower), upper=Sequence(sequence=upper)
+        )
         self._temporal = None
         return self
 
@@ -202,7 +199,7 @@ class QueryBuilder:
 
         Last-selection-wins: clears any previously-set range selection.
         """
-        self._temporal = TemporalQuery(as_of_sequence=seq)
+        self._temporal = TemporalQuery(as_of_sequence=Sequence(sequence=seq))
         self._range = None
         return self
 
@@ -229,7 +226,7 @@ class QueryBuilder:
     def build(self) -> Query:
         """Build the Query without executing."""
 
-        cover = Cover(domain=self._domain)
+        cover = Cover(aggregate=self._domain)
         if self._root:
             cover.root.CopyFrom(uuid_to_proto(self._root))
         if self._edition:

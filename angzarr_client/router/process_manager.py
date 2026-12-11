@@ -35,7 +35,15 @@ from google.protobuf import any_pb2
 from ..proto.io.angzarr.component.v1 import process_manager_pb2 as cpb
 from ..proto.io.angzarr.v1 import types_pb2
 from .aggregate import Rebuilder
-from .context import PageContext, as_any, call, field_of, next_sequence, page_event, type_name
+from .context import (
+    PageContext,
+    as_any,
+    call,
+    field_of,
+    next_sequence,
+    page_event,
+    type_name,
+)
 from .errors import pack
 from .policy import RefusalContext, caused_by, no_refusal_handler, refused_parts
 
@@ -91,7 +99,9 @@ class ProcessManagerDispatch:
 
     kind = types_pb2.COMPONENT_KIND_PROCESS_MANAGER
 
-    def on_event(self, aggregate: str, full_name: str, thunk: PmEventThunk) -> ProcessManagerDispatch:
+    def on_event(
+        self, aggregate: str, full_name: str, thunk: PmEventThunk
+    ) -> ProcessManagerDispatch:
         """Register the reaction ``(event, state, PageContext)`` to an event
         type that ``aggregate`` records, which makes ``aggregate`` one of its
         sources: it answers a :class:`Reaction`."""
@@ -162,10 +172,19 @@ class ProcessManagerDispatch:
         reaction = _reaction(
             call(trigger, self.refused, payload, refusal, answering.state, context)
         )
-        self._take(answering, reaction, trigger, history, field_of(request, "recorded_at"))
+        self._take(
+            answering, reaction, trigger, history, field_of(request, "recorded_at")
+        )
         return self._answer(answering)
 
-    def _take(self, answering: _Answering, reaction: Reaction, trigger: PageContext, history, recorded_at) -> None:
+    def _take(
+        self,
+        answering: _Answering,
+        reaction: Reaction,
+        trigger: PageContext,
+        history,
+        recorded_at,
+    ) -> None:
         """Fold ``reaction``'s events into the state, each seen as it will be
         persisted on the instance's stream (at its sequence on from the
         history's head, with the trigger's correlation, the rules version

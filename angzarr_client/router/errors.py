@@ -137,7 +137,7 @@ def bug(key: str, args: dict[str, str] | None = None) -> CodedError:
     )
 
 
-class Refused(Exception):  # noqa: N818 - a business answer, not an error
+class Refused(Exception):
     """A command's TYPED refusal: one of its ``refuses`` messages (decision
     14.82), packed. It is the business's answer, never an error status
     (decision 14.124): a command handler raises it, and the router answers
@@ -179,7 +179,9 @@ class RetryableBug(CodedError):
     def __init__(self, key: str, status: int, /, **args: object) -> None:
         if status not in _RETRYABLE:
             names = ", ".join(sorted(code.name for code in _RETRYABLE))
-            raise ValueError(f"a retryable bug's status is one of ({names}), not {status!r}")
+            raise ValueError(
+                f"a retryable bug's status is one of ({names}), not {status!r}"
+            )
         super().__init__(
             UNHANDLED_HANDLER_ERROR,
             status,

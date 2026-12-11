@@ -8,7 +8,7 @@ callers need direct field access.
 Cover-bearing wrappers (:class:`Cover`, :class:`EventBook`,
 :class:`CommandBook`, :class:`Query`) inherit shared accessors from
 :class:`CoverBearer`. Page wrappers (:class:`EventPage`,
-:class:`CommandPage`) and :class:`CommandResponse` are not Cover-bearers
+:class:`CommandPage`) and :class:`CommandResult` are not Cover-bearers
 and define their own surface.
 
 Naming: wrapper class names shadow the proto type names. Internal code
@@ -30,7 +30,7 @@ from ._pb import (
     CommandPage as _CommandPageProto,
 )
 from ._pb import (
-    CommandResponse as _CommandResponseProto,
+    CommandResult as _CommandResultProto,
 )
 from ._pb import (
     Cover as _CoverProto,
@@ -87,11 +87,12 @@ class CoverBearer(Wrapped):
         return self.proto()  # type: ignore[return-value]
 
     def domain(self) -> str:
-        """Get the domain, falling back to :data:`UNKNOWN_DOMAIN`."""
+        """Get the cover's aggregate, falling back to
+        :data:`UNKNOWN_DOMAIN`."""
         c = self._cover_proto()
-        if c is None or not c.domain:
+        if c is None or not c.aggregate:
             return UNKNOWN_DOMAIN
-        return c.domain
+        return c.aggregate
 
     def root_uuid(self) -> PyUUID | None:
         """Extract the root UUID, or None if missing/malformed."""
@@ -160,8 +161,9 @@ class EventBook(CoverBearer):
         return Cover(self._proto.cover)
 
     def next_sequence(self) -> int:
-        """Framework-precomputed next sequence number."""
-        return self._proto.next_sequence
+        """Framework-precomputed next sequence number (its plain
+        sequence)."""
+        return self._proto.next_sequence.sequence
 
     def is_empty(self) -> bool:
         """True if there are no event pages."""
@@ -240,20 +242,25 @@ class EventPage(Wrapped):
         return self._proto
 
     def sequence_num(self) -> int:
-        """The page's sequence in its stream (0 when unset)."""
-        return self._proto.sequence
+        """The page's plain sequence in its stream (0 when unset)."""
+        return self._proto.sequence.sequence
+
+    def _event(self):
+        """The page's event (its body's event arm), or None for a
+        meta-event or no body."""
+        if self._proto.WhichOneof("body") != "event":
+            return None
+        return self._proto.event
 
     def type_url(self) -> str | None:
         """Event payload's type URL, or None if missing."""
-        if not self._proto.HasField("payload"):
-            return None
-        return self._proto.payload.type_url
+        event = self._event()
+        return None if event is None else event.type_url
 
     def payload(self) -> bytes | None:
         """Raw event payload bytes, or None if missing."""
-        if not self._proto.HasField("payload"):
-            return None
-        return self._proto.payload.value
+        event = self._event()
+        return None if event is None else event.value
 
     def decode_typed(self, msg_class: type[T]) -> T | None:
         """Decode the event payload into ``msg_class`` when the type URL names
@@ -266,14 +273,13 @@ class EventPage(Wrapped):
         ``google.protobuf.message.DecodeError`` is raised, as ``decode_event``,
         ``try_unpack`` and ``unpack`` raise it. Nothing else is caught.
         """
-        if not self._proto.HasField("payload"):
+        event = self._event()
+        if event is None:
             return None
-        if not type_url_matches(
-            self._proto.payload.type_url, msg_class.DESCRIPTOR.full_name
-        ):
+        if not type_url_matches(event.type_url, msg_class.DESCRIPTOR.full_name):
             return None
         msg = msg_class()
-        if not self._proto.payload.Unpack(msg):
+        if not event.Unpack(msg):
             return None
         return msg
 
@@ -287,44 +293,47 @@ class CommandPage(Wrapped):
     def proto(self) -> _CommandPageProto:
         return self._proto
 
-    def _body_payload(self):
-        """The payload of the body arm (Command or Fact), or None."""
-        arm = self._proto.WhichOneof("body")
-        if arm is None:
-            return None
-        body = getattr(self._proto, arm)
-        return body.payload if body.HasField("payload") else None
+    def _payload(self):
+        """The command's payload, or None."""
+        return self._proto.payload if self._proto.HasField("payload") else None
 
     def type_url(self) -> str | None:
-        """The body payload's type URL (Command or Fact arm), or None if
-        missing."""
-        payload = self._body_payload()
+        """The command payload's type URL, or None if missing."""
+        payload = self._payload()
         return None if payload is None else payload.type_url
 
     def payload(self) -> bytes | None:
-        """The body's raw payload bytes (Command or Fact arm), or None if
-        missing."""
-        payload = self._body_payload()
+        """The command's raw payload bytes, or None if missing."""
+        payload = self._payload()
         return None if payload is None else payload.value
 
 
-class CommandResponse(Wrapped):
-    """Wrapper for the ``CommandResponse`` proto."""
+class CommandResult(Wrapped):
+    """Wrapper for the ``CommandResult`` proto: a command's decision,
+    accepted (its events) or refused (its typed refusal), both business
+    answers (decision 14.124)."""
 
-    def __init__(self, proto: _CommandResponseProto) -> None:
+    def __init__(self, proto: _CommandResultProto) -> None:
         self._proto = proto
 
-    def proto(self) -> _CommandResponseProto:
+    def proto(self) -> _CommandResultProto:
         return self._proto
 
+    def is_refused(self) -> bool:
+        """Whether the command was refused."""
+        return self._proto.WhichOneof("answer") == "refused"
+
+    def refusal(self):
+        """The typed refusal (an Any), or None when accepted."""
+        return self._proto.refused if self.is_refused() else None
+
     def events_book(self) -> EventBook | None:
-        """The wrapped events EventBook, or None if not set."""
-        if not self._proto.HasField("events"):
+        """The wrapped accepted EventBook, or None when refused or unset."""
+        if self._proto.WhichOneof("answer") != "accepted":
             return None
-        return EventBook(self._proto.events)
+        return EventBook(self._proto.accepted.events)
 
     def events(self) -> list[EventPage]:
-        """All event pages from the response, wrapped."""
-        if not self._proto.HasField("events"):
-            return []
-        return [EventPage(p) for p in self._proto.events.pages]
+        """All accepted event pages, wrapped; none when refused."""
+        book = self.events_book()
+        return [] if book is None else book.pages()
