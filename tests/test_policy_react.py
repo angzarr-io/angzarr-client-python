@@ -2,9 +2,9 @@
 (decision 14.118; angzarr-project docs/design/policies.md), against the
 Rust router's behaviour (angzarr-router ``policy.rs``), the reference.
 
-Why these tests exist: a policy's refusal callback now answers OUTPUTS
-(decision 14.140), each naming its cause (14.141), where it once answered
-one fact for its source; and every React output must name the handed event
+Why these tests exist: a policy's refusal callback answers OUTPUTS
+(decision 14.140), each naming its cause (14.141), to any aggregate it
+sends to; and every React output must name the handed event
 that caused it, or the coordinator cannot derive its id or address a
 refusal back. These pin both, and the ``ANGZARR_REASON_NO_REFUSAL_HANDLER``
 a policy without a callback answers.

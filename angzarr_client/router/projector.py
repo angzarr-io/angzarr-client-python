@@ -5,8 +5,7 @@ stream's run, in order; then an optional finisher packs it into the
 answer's projection, payload only (``ProjectResponse.projection``): the
 coordinator builds the Projection record (its cover, projector and
 position) and marks the run only on this affirmative answer (decision
-14.97). Without a finisher the answer carries the projection packed as it
-was folded. There is no prior-state rebuild, no snapshot and no refusal: an
+14.97). Without a finisher the answer carries no projection. There is no prior-state rebuild, no snapshot and no refusal: an
 event with no fold is skipped; a run whose cover names an aggregate the
 projector does not list folds nothing, though the finisher still runs.
 There is no wildcard aggregate (decision 14.53).
@@ -64,7 +63,7 @@ class ProjectorDispatch:
 
     def finish(self, thunk: FinishThunk) -> ProjectorDispatch:
         """Register the finisher that packs the folded projection into the
-        answer's payload."""
+        answer's payload. Without one the answer carries none."""
         self.finisher = thunk
         return self
 
@@ -76,7 +75,8 @@ class ProjectorDispatch:
     def project(self, request: cpb.ProjectRequest) -> cpb.ProjectResponse:
         """``ProjectorService.Project``: fold the run (nothing when its
         aggregate is not read; fresh again at each tombstone) and answer the
-        projection payload. It guards no envelope (decision 14.42)."""
+        finisher's projection payload, none without a finisher. It guards no envelope (decision 14.42).
+        """
         book = field_of(request, "events") or types_pb2.EventBook()
         cover = field_of(book, "cover")
         projection = self.factory()
@@ -91,7 +91,7 @@ class ProjectorDispatch:
                 run.append(page)
             fold(projection, run, cover, self.events, FOLD_FAILED)
         if self.finisher is None:
-            return cpb.ProjectResponse(projection=pack(projection))
+            return cpb.ProjectResponse()
         out = call(PageContext(cover), self.finisher, projection, book)
         return cpb.ProjectResponse(
             projection=out if hasattr(out, "type_url") else pack(out)
