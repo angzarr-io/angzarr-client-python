@@ -8,7 +8,7 @@ from angzarr_client.client import QueryClient
 def test_query_domain_builds_cover_for_domain_without_root() -> None:
     query = QueryClient.from_stub(Mock()).query_domain("orders").build()
 
-    assert query.cover.domain == "orders"
+    assert query.cover.aggregate == "orders"
     assert not query.cover.HasField("root")
 
 

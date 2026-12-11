@@ -253,7 +253,7 @@ def _release(world: _World) -> None:
 )
 def _handle(world: _World, domain: str) -> None:
     cc = types_pb2.ContextualCommand()
-    cc.command.cover.domain = domain
+    cc.command.cover.aggregate = domain
     cc.command.cover.root.value = bytes(16)
     cc.command.page.command.payload.CopyFrom(pack(wrappers_pb2.StringValue(value="x")))
     stub = command_handler_pb2_grpc.CommandHandlerServiceStub(world.channel())

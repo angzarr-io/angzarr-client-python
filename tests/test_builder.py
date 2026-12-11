@@ -40,7 +40,7 @@ class TestCommandBuilder:
         builder.with_command("/test.CreateOrder", msg)
         book = builder.build()
 
-        assert book.cover.domain == "orders"
+        assert book.cover.aggregate == "orders"
         assert proto_to_uuid(book.cover.root) == root
         assert book.page.WhichOneof("body") == "command"
         assert book.page.command.payload.type_url == "/test.CreateOrder"
@@ -65,7 +65,7 @@ class TestCommandBuilder:
         builder.with_command("/test.CreateOrder", msg)
         book = builder.build()
 
-        assert book.cover.domain == "orders"
+        assert book.cover.aggregate == "orders"
         # Client-side UUIDs for new aggregates; cover.root is always populated.
         assert book.cover.HasField("root")
         assert len(book.cover.root.value) == 16
@@ -215,7 +215,7 @@ class TestQueryBuilder:
         builder = QueryBuilder(client, "orders", root)
         query = builder.build()
 
-        assert query.cover.domain == "orders"
+        assert query.cover.aggregate == "orders"
         assert proto_to_uuid(query.cover.root) == root
 
     def test_build_by_correlation_id(self) -> None:

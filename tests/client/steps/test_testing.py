@@ -92,7 +92,7 @@ def _when_make_cover(state: _State, domain: str) -> None:
 @then(parsers.parse('the cover\'s domain is "{domain}"'))
 def _then_cover_domain(state: _State, domain: str) -> None:
     assert state.cover is not None
-    assert state.cover.domain == domain
+    assert state.cover.aggregate == domain
 
 
 @then("the cover's root bytes match the derived root")

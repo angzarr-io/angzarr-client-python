@@ -184,7 +184,7 @@ def _then_can_send(state: _World) -> None:
 def _then_command_response(state: _World) -> None:
     assert isinstance(state.command, CommandResult), state.command
     assert len(state.command.events.pages) == 1
-    assert state.command.events.cover.domain == state.domain
+    assert state.command.events.cover.aggregate == state.domain
 
 
 @then(parsers.parse("I should receive {n:d} event pages"))

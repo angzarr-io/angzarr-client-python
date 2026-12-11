@@ -66,7 +66,7 @@ def root_of(label: str) -> bytes:
 
 
 def cover_of(domain: str, label: str | None = None) -> types_pb2.Cover:
-    cover = types_pb2.Cover(domain=domain)
+    cover = types_pb2.Cover(aggregate=domain)
     if label is not None:
         cover.root.value = root_of(label)
     return cover
@@ -157,7 +157,7 @@ def ledger_aggregate(seen: list[Observed]) -> AggregateDispatch:
 
 def reserve_for(domain: str) -> types_pb2.CommandBook:
     """One Reserve command for ``domain``, payload only."""
-    book = types_pb2.CommandBook(cover=types_pb2.Cover(domain=domain))
+    book = types_pb2.CommandBook(cover=types_pb2.Cover(aggregate=domain))
     book.page.command.payload.CopyFrom(pack(counter_pb2.Reserve()))
     return book
 

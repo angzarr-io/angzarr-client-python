@@ -491,7 +491,7 @@ def _policy_emits(world, domain, seq):
     assert world.err is None, f"refused: {world.err}"
     [reaction] = world.answer.reactions
     assert reaction.trigger_sequence == int(seq)
-    assert [c.cover.domain for c in reaction.outputs] == [domain]
+    assert [c.cover.aggregate for c in reaction.outputs] == [domain]
 
 
 @then("the command carries no router-stamped provenance")
@@ -524,7 +524,7 @@ def _counter_projection(world):
 
 @when(parsers.re(r'(?P<n>\d+) events are delivered in domain "(?P<domain>[^"]*)"'))
 def _delivered_in(world, n, domain):
-    book = types_pb2.EventBook(cover=types_pb2.Cover(domain=domain))
+    book = types_pb2.EventBook(cover=types_pb2.Cover(aggregate=domain))
     book.pages.extend(fx.page_of(counter_pb2.Increased(), s) for s in range(int(n)))
     world.answer_of(world.router.dispatch_projector, book)
 
@@ -1155,7 +1155,7 @@ def _answers_reserve(world):
     )
 )
 def _answers_ship(world, domain):
-    world.command = types_pb2.CommandBook(cover=types_pb2.Cover(domain=domain))
+    world.command = types_pb2.CommandBook(cover=types_pb2.Cover(aggregate=domain))
     world.command.page.command.payload.CopyFrom(pack(order_pb2.ShipOrder()))
     world.command.page.correlation_id.value = fx.root_of("another correlation")
     world.policy.on_event(fx.fq(order_pb2.OrderPlaced), lambda _e, _c: [world.command])

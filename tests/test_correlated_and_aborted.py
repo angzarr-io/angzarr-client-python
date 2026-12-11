@@ -34,8 +34,8 @@ class _QueryStub:
 
 def test_get_correlated_events_sends_the_correlation_and_drains_the_stream():
     books = [
-        types_pb2.EventBook(cover=types_pb2.Cover(domain="orders")),
-        types_pb2.EventBook(cover=types_pb2.Cover(domain="inventory")),
+        types_pb2.EventBook(cover=types_pb2.Cover(aggregate="orders")),
+        types_pb2.EventBook(cover=types_pb2.Cover(aggregate="inventory")),
     ]
     stub = _QueryStub(books)
     client = QueryClient.from_stub(stub)

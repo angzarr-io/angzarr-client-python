@@ -26,7 +26,7 @@ def _projector(writes: list[int]) -> ProjectorDispatch:
 
 def _book(*values: int) -> types_pb2.EventBook:
     book = types_pb2.EventBook()
-    book.cover.domain = "source"
+    book.cover.aggregate = "source"
     for seq, value in enumerate(values):
         page = book.pages.add()
         page.sequence = seq

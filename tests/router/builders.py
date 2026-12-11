@@ -54,7 +54,7 @@ def root_of(label: str) -> bytes:
 
 def cover_of(domain: str, label: str):
     """A cover in ``domain`` whose root is :func:`root_of` ``label``."""
-    cover = types_pb2.Cover(domain=domain)
+    cover = types_pb2.Cover(aggregate=domain)
     cover.root.value = root_of(label)
     return cover
 

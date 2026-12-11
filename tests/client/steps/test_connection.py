@@ -164,22 +164,22 @@ class _World:
 
 
 def _query_request() -> Query:
-    return Query(cover=Cover(domain=DOMAIN))
+    return Query(cover=Cover(aggregate=DOMAIN))
 
 
 def query_ok(client: QueryClient) -> EventBook:
     book = client.get_event_book(_query_request(), timeout=RPC_TIMEOUT_S)
-    assert book.cover.domain == DOMAIN, "response did not come from the backend"
+    assert book.cover.aggregate == DOMAIN, "response did not come from the backend"
     return book
 
 
 def command_ok(client: CommandHandlerClient) -> None:
     command = CommandBook(
-        cover=Cover(domain=DOMAIN),
+        cover=Cover(aggregate=DOMAIN),
         page=CommandPage(command=Command(), correlation_id=uuid_to_proto(uuid.uuid4())),
     )
     resp = client.handle(command, timeout=RPC_TIMEOUT_S)
-    assert resp.events.cover.domain == DOMAIN
+    assert resp.events.cover.aggregate == DOMAIN
     assert len(resp.events.pages) == 1
 
 

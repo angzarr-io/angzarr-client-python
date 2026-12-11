@@ -268,7 +268,7 @@ def _when_call_query_domain(state: _World, domain: str) -> None:
 @then(parsers.parse('the built query should have domain "{expected}"'))
 def _then_query_domain(state: _World, expected: str) -> None:
     assert state.built is not None, state.build_error
-    assert state.built.cover.domain == expected
+    assert state.built.cover.aggregate == expected
 
 
 @then(parsers.parse('the built query should have root "{expected}"'))
@@ -437,7 +437,7 @@ def _then_metadata_stripped(state: _World) -> None:
 def _then_receive_query_builder(state: _World) -> None:
     assert state.builder is not None
     assert state.built is not None
-    assert state.built.cover.domain
+    assert state.built.cover.aggregate
     assert state.built.cover.HasField("root")
 
 

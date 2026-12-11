@@ -310,7 +310,7 @@ def _then_edition_only(state: _World) -> None:
 def _then_correlated(state: _World) -> None:
     assert state.books is not None
     assert (
-        sorted((b.cover.domain, b.cover.root.value) for b in state.books)
+        sorted((b.cover.aggregate, b.cover.root.value) for b in state.books)
         == state.correlated_roots
     )
     assert all(len(b.pages) == 1 for b in state.books)

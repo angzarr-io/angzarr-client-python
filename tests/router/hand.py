@@ -33,7 +33,7 @@ def totals() -> ProjectorDispatch:
 
 def reserve(domain: str) -> types_pb2.CommandBook:
     command = types_pb2.CommandBook()
-    command.cover.domain = domain
+    command.cover.aggregate = domain
     command.page.command.payload.CopyFrom(pack(counter_pb2.Reserve()))
     return command
 

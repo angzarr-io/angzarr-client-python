@@ -32,7 +32,7 @@ class RecordingRpc:
 
 def _command(domain: str = "orders") -> CommandBook:
     return CommandBook(
-        cover=Cover(domain=domain),
+        cover=Cover(aggregate=domain),
         page=CommandPage(correlation_id=uuid_to_proto(CORRELATION)),
     )
 
@@ -103,7 +103,7 @@ class TestCommandHandlerClientCalls:
         assert builder.execute() == "resp"
 
         request = stub.Handle.calls[0][0]
-        assert request.cover.domain == "orders"
+        assert request.cover.aggregate == "orders"
         assert UUID(bytes=request.cover.root.value).version == 4
 
 
@@ -141,11 +141,11 @@ class TestDomainClientDelegation:
         assert timeout == 6.0
 
     def test_get_event_book_delegates_query_and_deadline(self, client) -> None:
-        query = Query(cover=Cover(domain="orders"))
+        query = Query(cover=Cover(aggregate="orders"))
         assert client.get_event_book(query, timeout=8.0) == "book"
         assert client.query.calls == [("book", query, 8.0)]
 
     def test_get_events_delegates_query_and_deadline(self, client) -> None:
-        query = Query(cover=Cover(domain="orders"))
+        query = Query(cover=Cover(aggregate="orders"))
         assert client.get_events(query, timeout=9.0) == ["events"]
         assert client.query.calls == [("events", query, 9.0)]

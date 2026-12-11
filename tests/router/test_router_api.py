@@ -699,7 +699,7 @@ def _projector(*domains: str) -> Router:
 
 
 def _values(domain: str, *values: int, start: int = 0) -> types_pb2.EventBook:
-    book = types_pb2.EventBook(cover=types_pb2.Cover(domain=domain), next_sequence=9)
+    book = types_pb2.EventBook(cover=types_pb2.Cover(aggregate=domain), next_sequence=9)
     for seq, value in enumerate(values, start):
         book.pages.add(sequence=seq, payload=pack(wrappers_pb2.Int64Value(value=value)))
     return book
@@ -708,7 +708,7 @@ def _values(domain: str, *values: int, start: int = 0) -> types_pb2.EventBook:
 def test_a_projector_answers_its_position_and_projection():
     projection = _projector().dispatch_projector(_values("any", 2, 3, start=4))
     assert projection == types_pb2.Projection(
-        cover=types_pb2.Cover(domain="any"),
+        cover=types_pb2.Cover(aggregate="any"),
         projector="Sum",
         next_sequence=6,
         projection=pack(wrappers_pb2.Int64Value(value=5)),
@@ -720,7 +720,7 @@ def test_an_empty_book_leaves_the_projector_at_the_books_next_sequence():
 
 
 def test_a_page_with_no_applier_is_passed_over_and_the_fold_goes_on():
-    book = types_pb2.EventBook(cover=types_pb2.Cover(domain="any"))
+    book = types_pb2.EventBook(cover=types_pb2.Cover(aggregate="any"))
     book.pages.add(sequence=0, payload=pack(wrappers_pb2.StringValue(value="x")))
     book.pages.add(sequence=1, payload=pack(wrappers_pb2.Int64Value(value=7)))
     projection = _projector().dispatch_projector(book)
@@ -1101,6 +1101,6 @@ def test_every_router_key_is_raised_under_its_declared_status():
         if key.startswith("ANGZARR_REASON_"):
             assert CodedError(key).grpc == reason_args.STATUSES[key], key
     assert CodedError("A_HANDLERS_OWN_KEY").grpc == GrpcCode.INTERNAL
-    assert CodedError("ANGZARR_REASON_NO_COMPONENT_OF_KIND", GrpcCode.INTERNAL).grpc == (
-        GrpcCode.INTERNAL
-    )
+    assert CodedError(
+        "ANGZARR_REASON_NO_COMPONENT_OF_KIND", GrpcCode.INTERNAL
+    ).grpc == (GrpcCode.INTERNAL)

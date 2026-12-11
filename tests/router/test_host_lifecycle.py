@@ -122,7 +122,7 @@ class _Gate:
             self.active += 1
             self.peak = max(self.peak, self.active)
         self.entered.set()
-        domain = args[-1].command.cover.domain if kind == "dispatch" else ""
+        domain = args[-1].command.cover.aggregate if kind == "dispatch" else ""
         (self.releases.get(domain) or self.release).wait(20)
         with self.lock:
             self.active -= 1
@@ -202,7 +202,7 @@ def _aggregate_host(answer, **kwargs) -> tuple[ComponentHost, _ScriptedRouter]:
 
 def _command(domain: str = "counter"):
     command = builders.increase_command(1)
-    command.command.cover.domain = domain
+    command.command.cover.aggregate = domain
     return command
 
 

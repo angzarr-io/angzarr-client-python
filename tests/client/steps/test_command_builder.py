@@ -294,7 +294,7 @@ def _when_call_command_new(state: _World, domain: str) -> None:
 
 @then(parsers.parse('the built command should have domain "{expected}"'))
 def _then_domain(state: _World, expected: str) -> None:
-    assert state.book().cover.domain == expected
+    assert state.book().cover.aggregate == expected
 
 
 @then(parsers.parse('the built command should have root "{expected}"'))
@@ -346,7 +346,7 @@ def _when_fluent_chain(state: _World) -> None:
 def _then_chained_values(state: _World) -> None:
     book = state.book()
     r = state.recipe
-    assert book.cover.domain == r.domain
+    assert book.cover.aggregate == r.domain
     assert bytes(book.cover.root.value) == r.root.bytes
     assert bytes(book.page.correlation_id.value) == correlation_for("trace-456").bytes
     assert book.handling.expected_sequence == 3
@@ -453,15 +453,15 @@ def _then_each_command_own_root(state: _World) -> None:
 def _then_no_cross_contamination(state: _World) -> None:
     assert len(state.built_pair) == 2
     a, b = state.built_pair
-    assert a.cover.domain == state.recipe.domain
-    assert b.cover.domain == state.recipe.domain
+    assert a.cover.aggregate == state.recipe.domain
+    assert b.cover.aggregate == state.recipe.domain
     assert a.cover.root != b.cover.root, "each build keeps its own root"
 
 
 @then("I should receive a CommandBuilder for that domain and root")
 def _then_receive_builder(state: _World) -> None:
     book = state.book()
-    assert book.cover.domain == state.recipe.domain
+    assert book.cover.aggregate == state.recipe.domain
     assert state.shortcut_root is not None
     assert _root_bytes(book) == state.shortcut_root.bytes
 
@@ -469,5 +469,5 @@ def _then_receive_builder(state: _World) -> None:
 @then("I should receive a CommandBuilder for that domain and an auto-generated root")
 def _then_receive_builder_for_domain_and_root(state: _World) -> None:
     book = state.book()
-    assert book.cover.domain == state.recipe.domain
+    assert book.cover.aggregate == state.recipe.domain
     assert uuid.UUID(bytes=_root_bytes(book)).version == 4

@@ -41,7 +41,7 @@ KINDS = {
 
 def _book(domain: str) -> types_pb2.EventBook:
     book = types_pb2.EventBook()
-    book.cover.domain = domain
+    book.cover.aggregate = domain
     book.pages.add(sequence=0).payload.CopyFrom(pack(counter_pb2.Increased()))
     return book
 

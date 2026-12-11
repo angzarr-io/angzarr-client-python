@@ -236,7 +236,7 @@ correlation_for = root_for
 
 
 def cover(domain: str, root_label: str, edition: str | None = None) -> Cover:
-    c = Cover(domain=domain)
+    c = Cover(aggregate=domain)
     c.root.value = root_for(root_label).bytes
     if edition is not None:
         c.edition = edition
@@ -419,7 +419,7 @@ def _build_pages(
 def _command_parts(book: CommandBook) -> tuple[Cover, CommandPage]:
     if not book.HasField("cover"):
         raise _status(grpc.StatusCode.INVALID_ARGUMENT, "missing cover")
-    if not book.cover.domain:
+    if not book.cover.aggregate:
         raise _status(grpc.StatusCode.INVALID_ARGUMENT, "domain is required")
     if not book.HasField("page"):
         raise _status(grpc.StatusCode.INVALID_ARGUMENT, "missing command page")
@@ -593,7 +593,7 @@ class TestBackend:
             return out
 
     def _run_projectors(self, events: EventBook) -> list[Projection]:
-        domain = events.cover.domain
+        domain = events.cover.aggregate
         if domain not in self.projector_domains:
             return []
         out = []
@@ -613,7 +613,7 @@ class TestBackend:
 
     def _handle_async(self, book: CommandBook) -> Empty:
         _command_parts(book)
-        self._check_domain(book.cover.domain)
+        self._check_domain(book.cover.aggregate)
         self.pending.append(lambda: self._run_projectors(self._apply(book)))
         return Empty()
 
@@ -638,7 +638,7 @@ class TestBackend:
                 # By correlation: every stream of the domain is searched,
                 # one EventBook per matching stream.
                 return _matching_books(
-                    (a for a in self._store.values() if a.cover.domain == c.domain),
+                    (a for a in self._store.values() if a.cover.aggregate == c.domain),
                     keep,
                 )
             agg = self._store.get(_key_of(c)) or _Aggregate(cover=c)

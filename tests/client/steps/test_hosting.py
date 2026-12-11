@@ -115,7 +115,7 @@ def _aggregate(world: _World, domain: str, block: bool = False) -> AggregateDisp
 
 def _command(domain: str, text: str) -> types_pb2.ContextualCommand:
     cc = types_pb2.ContextualCommand()
-    cc.command.cover.domain = domain
+    cc.command.cover.aggregate = domain
     cc.command.cover.root.value = bytes(16)
     cc.command.page.command.payload.CopyFrom(pack(wrappers_pb2.StringValue(value=text)))
     return cc

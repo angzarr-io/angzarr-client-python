@@ -31,7 +31,7 @@ VERSION = "2.0.0+hand"
 
 def _book(domain: str, *events, first: int = 0) -> types_pb2.EventBook:
     book = types_pb2.EventBook()
-    book.cover.domain = domain
+    book.cover.aggregate = domain
     for offset, event in enumerate(events):
         book.pages.add(sequence=first + offset).payload.CopyFrom(pack(event))
     return book
@@ -70,7 +70,7 @@ def test_a_hand_written_projector_folds_a_book_of_each_source(
     book = _book(domain, counter_pb2.Increased(), counter_pb2.Increased(), first=4)
     projection = stub.Handle(book, timeout=5)
     assert projection.projector == "Totals"
-    assert projection.cover.domain == domain
+    assert projection.cover.aggregate == domain
     assert projection.next_sequence == 6
     view = counter_pb2.CounterProjectorState.FromString(projection.projection.value)
     assert view.count == 2
@@ -109,7 +109,7 @@ def test_a_hand_written_policy_answers_its_commands_by_trigger(policy_channel):
     book = _book("alpha", counter_pb2.Increased(), counter_pb2.Increased(), first=7)
     response = stub.Handle(book, timeout=5)
     assert [r.trigger_sequence for r in response.reactions] == [7, 8]
-    assert [c.cover.domain for r in response.reactions for c in r.outputs] == [
+    assert [c.cover.aggregate for r in response.reactions for c in r.outputs] == [
         "beta",
         "beta",
     ]
@@ -162,7 +162,7 @@ def test_a_hand_written_process_manager_describes_its_state_and_starts(pm_channe
 def test_a_hand_written_process_manager_handles_its_starting_command(pm_channel):
     stub = command_handler_pb2_grpc.CommandHandlerServiceStub(pm_channel)
     request = types_pb2.ContextualCommand()
-    request.command.cover.domain = "fulfilment"
+    request.command.cover.aggregate = "fulfilment"
     request.command.page.command.payload.CopyFrom(pack(order_pb2.StartFulfillment()))
     response = stub.Handle(request, timeout=5)
     assert [p.payload.type_url for p in response.events.pages] == [
@@ -177,7 +177,7 @@ def test_a_hand_written_process_manager_handles_its_starting_command(pm_channel)
 def test_a_hand_written_process_manager_ingests_a_fact(pm_channel):
     stub = command_handler_pb2_grpc.CommandHandlerServiceStub(pm_channel)
     request = types_pb2.ContextualCommand()
-    request.command.cover.domain = "fulfilment"
+    request.command.cover.aggregate = "fulfilment"
     request.command.page.fact.payload.CopyFrom(pack(order_pb2.ItemDelivered()))
     response = stub.Handle(request, timeout=5)
     assert [p.payload.type_url for p in response.events.pages] == [

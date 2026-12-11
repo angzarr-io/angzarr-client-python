@@ -270,7 +270,7 @@ class TestDecodeEvent:
         from angzarr_client._pb import Cover
 
         # Create a cover and pack it
-        cover = Cover(domain="test", edition="abc")
+        cover = Cover(aggregate="test", edition="abc")
         page = EventPage(sequence=1)
         page.payload.Pack(cover)
 
@@ -286,7 +286,7 @@ class TestDecodeEvent:
         from angzarr_client._pb import Cover, EventBook
 
         page = EventPage(sequence=1)
-        page.payload.Pack(Cover(domain="test"))
+        page.payload.Pack(Cover(aggregate="test"))
         assert decode_event(page, "io.angzarr.v1.Cover", EventBook) is None
 
     def test_raises_decode_error_for_undecodable_payload(self) -> None:
@@ -310,7 +310,7 @@ class TestConstructionHelpers:
         """new_cover creates cover with required fields."""
         root = PyUUID("12345678-1234-5678-1234-567812345678")
         cover = new_cover("orders", root)
-        assert cover.domain == "orders"
+        assert cover.aggregate == "orders"
         assert proto_to_uuid(cover.root) == root
         assert not cover.HasField("edition")
 
@@ -334,7 +334,7 @@ class TestConstructionHelpers:
         any_msg = ProtoAny(type_url="test/Cmd", value=b"data")
 
         book = new_command_book(cover, new_command_page(any_msg))
-        assert book.cover.domain == "orders"
+        assert book.cover.aggregate == "orders"
         assert book.page.command.payload == any_msg
 
     def test_range_selection_lower_only(self) -> None:
@@ -423,7 +423,7 @@ class TestAdditionalHelpers:
         from angzarr_client.helpers import type_matches
 
         any_proto = Any()
-        any_proto.Pack(Cover(domain="x"))
+        any_proto.Pack(Cover(aggregate="x"))
         assert type_matches(any_proto, Cover) is True
 
     def test_try_unpack_returns_message(self) -> None:
@@ -433,7 +433,7 @@ class TestAdditionalHelpers:
         from angzarr_client.helpers import try_unpack
 
         any_proto = Any()
-        any_proto.Pack(Cover(domain="x"))
+        any_proto.Pack(Cover(aggregate="x"))
         msg = try_unpack(any_proto, Cover)
         assert msg is not None and msg.domain == "x"
 
@@ -495,7 +495,7 @@ class TestAdditionalHelpers:
         from angzarr_client.helpers import unpack
 
         any_proto = Any()
-        any_proto.Pack(Cover(domain="xyz"))
+        any_proto.Pack(Cover(aggregate="xyz"))
         msg = unpack(any_proto, Cover)
         assert msg.domain == "xyz"
 
@@ -522,7 +522,7 @@ class TestAdditionalHelpers:
         from angzarr_client.helpers import decode_event
 
         page = EventPage(sequence=1)
-        page.payload.Pack(Cover(domain="x"))
+        page.payload.Pack(Cover(aggregate="x"))
 
         def boom(self, _msg):
             raise RuntimeError("decoding failed")

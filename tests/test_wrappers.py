@@ -84,7 +84,7 @@ class TestEventBookW:
     def test_domain_returns_domain_from_cover(self) -> None:
         """domain returns domain from embedded cover."""
         proto = EventBookProto()
-        proto.cover.domain = "orders"
+        proto.cover.aggregate = "orders"
         wrapper = EventBook(proto)
         assert wrapper.domain() == "orders"
 
@@ -121,7 +121,7 @@ class TestEventBookW:
     def test_routing_key_returns_domain(self) -> None:
         """routing_key returns the domain."""
         proto = EventBookProto()
-        proto.cover.domain = "inventory"
+        proto.cover.aggregate = "inventory"
         wrapper = EventBook(proto)
         assert wrapper.routing_key() == "inventory"
 
@@ -129,7 +129,7 @@ class TestEventBookW:
         """cache_key returns domain:root_hex format when no edition."""
         test_uuid = PyUUID("12345678-1234-5678-1234-567812345678")
         proto = EventBookProto()
-        proto.cover.domain = "orders"
+        proto.cover.aggregate = "orders"
         proto.cover.root.CopyFrom(uuid_to_proto(test_uuid))
         wrapper = EventBook(proto)
         assert wrapper.cache_key() == f":orders:{test_uuid.bytes.hex()}"
@@ -137,7 +137,7 @@ class TestEventBookW:
     def test_cover_wrapper_returns_cover_w(self) -> None:
         """cover_wrapper returns a Cover wrapping the cover."""
         proto = EventBookProto()
-        proto.cover.domain = "test"
+        proto.cover.aggregate = "test"
         wrapper = EventBook(proto)
         cover_w = wrapper.cover()
         assert isinstance(cover_w, Cover)
@@ -164,7 +164,7 @@ class TestCommandBookW:
     def test_domain_returns_domain_from_cover(self) -> None:
         """domain returns domain from embedded cover."""
         proto = CommandBookProto()
-        proto.cover.domain = "fulfillment"
+        proto.cover.aggregate = "fulfillment"
         wrapper = CommandBook(proto)
         assert wrapper.domain() == "fulfillment"
 
@@ -261,7 +261,7 @@ class TestQueryW:
     def test_domain_returns_domain_from_cover(self) -> None:
         """domain returns domain from embedded cover."""
         proto = QueryProto()
-        proto.cover.domain = "shipping"
+        proto.cover.aggregate = "shipping"
         wrapper = Query(proto)
         assert wrapper.domain() == "shipping"
 
@@ -487,20 +487,20 @@ class TestCommandBookWAdditional:
 
     def test_routing_key_is_domain(self) -> None:
         proto = CommandBookProto()
-        proto.cover.domain = "orders"
+        proto.cover.aggregate = "orders"
         assert CommandBook(proto).routing_key() == "orders"
 
     def test_cache_key_with_root(self) -> None:
         # Audit #75: empty edition → empty leading segment, NOT literal "None".
         test_uuid = PyUUID("12345678-1234-5678-1234-567812345678")
         proto = CommandBookProto()
-        proto.cover.domain = "orders"
+        proto.cover.aggregate = "orders"
         proto.cover.root.CopyFrom(uuid_to_proto(test_uuid))
         assert CommandBook(proto).cache_key() == f":orders:{test_uuid.bytes.hex()}"
 
     def test_cache_key_without_root(self) -> None:
         proto = CommandBookProto()
-        proto.cover.domain = "orders"
+        proto.cover.aggregate = "orders"
         assert CommandBook(proto).cache_key() == ":orders:"
 
     def test_cache_key_matches_sibling_wrappers(self) -> None:
@@ -508,13 +508,13 @@ class TestCommandBookWAdditional:
         from angzarr_client.wrappers import Cover
 
         proto = CommandBookProto()
-        proto.cover.domain = "orders"
+        proto.cover.aggregate = "orders"
         proto.cover.edition = "alt"
         assert CommandBook(proto).cache_key() == Cover(proto.cover).cache_key()
 
     def test_cover_wrapper(self) -> None:
         proto = CommandBookProto()
-        proto.cover.domain = "orders"
+        proto.cover.aggregate = "orders"
         assert CommandBook(proto).cover().domain() == "orders"
 
     def test_cover_wrapper_empty_when_no_cover(self) -> None:
@@ -544,7 +544,7 @@ class TestQueryWAdditional:
 
     def test_routing_key_is_domain(self) -> None:
         proto = QueryProto()
-        proto.cover.domain = "inv"
+        proto.cover.aggregate = "inv"
         assert Query(proto).routing_key() == "inv"
 
     # Audit #81: edition / root_id_hex / cache_key parity with sibling wrappers.
@@ -569,14 +569,14 @@ class TestQueryWAdditional:
     def test_cache_key_full_shape(self) -> None:
         test_uuid = PyUUID("12345678-1234-5678-1234-567812345678")
         proto = QueryProto()
-        proto.cover.domain = "inv"
+        proto.cover.aggregate = "inv"
         proto.cover.edition = "alt"
         proto.cover.root.CopyFrom(uuid_to_proto(test_uuid))
         assert Query(proto).cache_key() == f"alt:inv:{test_uuid.bytes.hex()}"
 
     def test_cache_key_empty_edition_no_root(self) -> None:
         proto = QueryProto()
-        proto.cover.domain = "inv"
+        proto.cover.aggregate = "inv"
         assert Query(proto).cache_key() == ":inv:"
 
     def test_cover_wrapper_returns_empty_when_no_cover(self) -> None:
@@ -584,7 +584,7 @@ class TestQueryWAdditional:
 
     def test_cover_wrapper_wraps_cover(self) -> None:
         proto = QueryProto()
-        proto.cover.domain = "inv"
+        proto.cover.aggregate = "inv"
         assert Query(proto).cover().domain() == "inv"
 
 
