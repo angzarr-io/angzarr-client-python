@@ -17,7 +17,7 @@ from .helpers import correlated_metadata, uuid_to_proto
 from .retry import RetryPolicy, default_retry_policy
 
 if TYPE_CHECKING:
-    from typing_extensions import Self
+    from typing import Self
 
     from .builder import CommandBuilder, QueryBuilder
 from ._pb import (

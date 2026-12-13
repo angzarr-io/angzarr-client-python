@@ -141,7 +141,7 @@ async def run_supervisor(
             # caught so a misbehaving probe can never kill the supervisor.
             try:
                 ok = await asyncio.wait_for(probe.check(), timeout=timeout)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 _LOG.warning("readiness probe timed out", extra={"probe": probe.name})
                 ok = False
             except Exception as exc:  # noqa: BLE001 — supervisor is hard-isolated

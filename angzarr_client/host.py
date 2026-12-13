@@ -91,7 +91,7 @@ from .readiness import Probe, TransportProbe, TransportSignal
 from .server import get_transport_config
 
 if TYPE_CHECKING:
-    from typing_extensions import Self
+    from typing import Self
 
     from .router import UpcasterDispatch
 
