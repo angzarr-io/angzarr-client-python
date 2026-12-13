@@ -139,8 +139,12 @@ async def run_supervisor(
             # False) emits its own warning; there is no aggregate "failed"
             # log on top — the cause warning is sufficient. Exceptions are
             # caught so a misbehaving probe can never kill the supervisor.
+            # asyncio.timeout, not wait_for: 3.11's wait_for swallows a
+            # cancellation arriving as the probe finishes, and a supervisor
+            # that misses its cancellation keeps the host from stopping.
             try:
-                ok = await asyncio.wait_for(probe.check(), timeout=timeout)
+                async with asyncio.timeout(timeout):
+                    ok = await probe.check()
             except TimeoutError:
                 _LOG.warning("readiness probe timed out", extra={"probe": probe.name})
                 ok = False

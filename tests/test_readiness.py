@@ -360,3 +360,46 @@ class TestTransportSignal:
         signal.mark_bound()
         signal.mark_bound()
         assert signal.is_bound() is True
+
+
+class _CancelsItsSupervisor(Probe):
+    """A probe that finishes just as its supervisor is cancelled: it
+    requests the cancellation, then answers."""
+
+    def __init__(self) -> None:
+        self.supervisor: asyncio.Task | None = None
+
+    @property
+    def name(self) -> str:
+        return "racing"
+
+    async def check(self) -> bool:
+        assert self.supervisor is not None
+        self.supervisor.cancel()
+        return True
+
+
+class TestSupervisorCancellation:
+    async def test_a_cancellation_arriving_as_a_probe_finishes_stops_it(self) -> None:
+        # ComponentHost.stop() cancels the supervisor and awaits it. Python
+        # 3.11's asyncio.wait_for swallows a cancellation that arrives as
+        # the awaited probe finishes, so a supervisor polling through it
+        # loops on and stop() never returns (seen as a hang of the host
+        # tests on 3.11 only). Cancelled, it must stop, whenever the
+        # cancellation lands.
+        probe = _CancelsItsSupervisor()
+        supervisor = asyncio.create_task(
+            run_supervisor(
+                probes=[probe],
+                health_servicer=_RecordingHealth(),
+                service_names=[""],
+                interval=0,
+                timeout=5,
+            )
+        )
+        probe.supervisor = supervisor
+        done, _ = await asyncio.wait({supervisor}, timeout=2)
+        if not done:
+            supervisor.cancel()
+        assert supervisor in done, "the supervisor went on polling once cancelled"
+        assert supervisor.cancelled()
