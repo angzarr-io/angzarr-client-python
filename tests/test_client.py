@@ -230,6 +230,27 @@ class TestCommandHandlerClient:
         fell.FromJsonString(deadline)
         assert before + 2_500_000_000 <= fell.ToNanoseconds() <= after + 2_500_000_000
 
+    def test_the_deadline_is_the_timeout_after_the_call_to_the_nanosecond(
+        self,
+    ) -> None:
+        """The ``deadline`` is the exact instant the timeout fell, not an
+        approximation of it: with the clock stopped, a 2.5 s timeout falls
+        exactly 2.5 s on. The wall-clock test above admits any instant
+        between its two clock reads, so a seconds-to-nanoseconds scale off
+        by a few nanoseconds would pass it; this one would not."""
+        channel = self._mock_channel()
+        client = CommandHandlerClient(channel)
+        client._stub.Handle = Mock(
+            side_effect=MockRpcError(grpc.StatusCode.DEADLINE_EXCEEDED)
+        )
+        stopped = Mock(time_ns=Mock(return_value=1_700_000_000_000_000_000))
+        with (
+            patch("angzarr_client.client.time", stopped),
+            pytest.raises(GRPCError) as err,
+        ):
+            client.handle(CommandBook(), timeout=2.5)
+        assert err.value.details["deadline"] == "2023-11-14T22:13:22.500Z"
+
     def test_a_call_with_no_timeout_reports_no_deadline(self) -> None:
         """A caller that set no timeout has no deadline of its own: a bare
         DEADLINE_EXCEEDED from elsewhere is reported as answered."""
