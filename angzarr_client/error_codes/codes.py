@@ -51,6 +51,11 @@ ANGZARR_REASON_HANDLER_PANICKED = AngzarrReason.Name(
 ANGZARR_REASON_NO_COMPONENTS_REGISTERED = AngzarrReason.Name(
     AngzarrReason.ANGZARR_REASON_NO_COMPONENTS_REGISTERED
 )
+# The client's own timeout, keyed as a server keys a deadline it cuts
+# (decision 14.156; details: deadline).
+ANGZARR_REASON_DEADLINE_PASSED = AngzarrReason.Name(
+    AngzarrReason.ANGZARR_REASON_DEADLINE_PASSED
+)
 # An upcaster is its own sidecar host (decision 14.39): a host given a
 # component and an upcaster is refused (details: component).
 ANGZARR_REASON_UPCASTER_WITH_COMPONENT = AngzarrReason.Name(

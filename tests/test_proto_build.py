@@ -174,3 +174,22 @@ def test_a_live_key_without_its_surface_fails_the_build():
         proto_build.ProtoBuildError, match="ANGZARR_REASON_LIVE declares no surface"
     ):
         proto_build._package_args(file, ("AngzarrReason",), reasons_pb2.reason)
+
+
+def test_the_upcaster_kind_and_its_descriptor_arm_are_generated():
+    # Decision 14.155: an upcaster sidecar is COMPONENT_KIND_UPCASTER and
+    # answers Describe with the descriptor's upcaster arm, its aggregate and
+    # each rule's from and to types. Without them the host has nothing to
+    # describe an upcaster with.
+    from angzarr_client.proto.io.angzarr.v1 import types_pb2
+
+    assert types_pb2.ComponentKind.Name(5) == "COMPONENT_KIND_UPCASTER"
+    descriptor = types_pb2.ComponentDescriptor(
+        name="c",
+        upcaster=types_pb2.UpcasterDescriptor(
+            aggregate="a",
+            rules=[types_pb2.UpcastRule(from_type="p.v1.E", to_types=["p.v2.E"])],
+        ),
+    )
+    assert descriptor.WhichOneof("kind") == "upcaster"
+    assert list(descriptor.upcaster.rules[0].to_types) == ["p.v2.E"]

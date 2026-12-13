@@ -27,7 +27,7 @@ from .errors import (
 )
 
 if TYPE_CHECKING:
-    from typing_extensions import Self
+    from typing import Self
 
 _AGGREGATE = types_pb2.COMPONENT_KIND_AGGREGATE
 _PROCESS_MANAGER = types_pb2.COMPONENT_KIND_PROCESS_MANAGER

@@ -142,6 +142,7 @@ def _then_router_module() -> None:
         "PolicyDispatch",
         "ProcessManagerDispatch",
         "ProjectorDispatch",
+        "UpcasterDispatch",
         "Rebuilder",
         "CodedError",
     ):

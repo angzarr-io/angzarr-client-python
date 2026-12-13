@@ -9,9 +9,6 @@ from __future__ import annotations
 
 import importlib.util
 import pathlib
-
-# Standard library from Python 3.11 (ruff, targeting the package's 3.10 floor,
-# sorts it as third-party); the docs build runs on uv's newest Python.
 import tomllib
 
 # The project and its package as pyproject.toml names them, so a rename is

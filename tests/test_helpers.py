@@ -1,6 +1,6 @@
 """Tests for helper functions."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID as PyUUID
 
 import pytest
@@ -209,11 +209,11 @@ class TestTimestampHelpers:
 
     def test_now_returns_timestamp(self) -> None:
         """now returns a Timestamp with current time."""
-        before = datetime.now(timezone.utc)
+        before = datetime.now(UTC)
         ts = now()
-        after = datetime.now(timezone.utc)
+        after = datetime.now(UTC)
         # Timestamp should be between before and after
-        ts_datetime = ts.ToDatetime(tzinfo=timezone.utc)
+        ts_datetime = ts.ToDatetime(tzinfo=UTC)
         assert before <= ts_datetime <= after
 
     def test_parse_timestamp_valid(self) -> None:

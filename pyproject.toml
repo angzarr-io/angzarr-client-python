@@ -12,7 +12,7 @@ dynamic = ["version"]
 description = "Angzarr for Python: the router, the component host, and the coordinator clients"
 readme = "README.md"
 license = "Apache-2.0 OR BSD-3-Clause"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 authors = [
     { name = "Benjamin Abbitt" }
 ]
@@ -23,9 +23,9 @@ classifiers = [
     "License :: OSI Approved :: Apache Software License",
     "License :: OSI Approved :: BSD License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
 ]
 dependencies = [
     # The *_pb2_grpc.py modules grpcio-tools generates at build time refuse to
@@ -162,6 +162,7 @@ source_paths = [
     "angzarr_client/router/process_manager.py",
     "angzarr_client/router/projector.py",
     "angzarr_client/router/router.py",
+    "angzarr_client/router/upcaster.py",
 ]
 pytest_add_cli_args_test_selection = ["tests/"]
 # mutmut runs the suite from a copy under mutants/: the tests read the spec
@@ -193,7 +194,7 @@ extend-select = ["C901", "PLR0912", "PLR0915", "PLR0913"]
 max-complexity = 10
 
 [tool.black]
-target-version = ["py310", "py311", "py312"]
+target-version = ["py311", "py312", "py313"]
 extend-exclude = '''
 (
     angzarr_client/proto

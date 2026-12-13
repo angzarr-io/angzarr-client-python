@@ -231,3 +231,52 @@ def test_every_key_declares_a_status_or_is_a_readiness_refusal():
     # Every declared status is a google.rpc.Code the router can carry, never
     # OK, CANCELLED or UNAUTHENTICATED.
     assert {s for s in status.values() if s is not None} <= set(GrpcCode)
+
+
+# Decisions 14.155 and 14.156 add keys 50 to 56: the coordinator's checks of
+# an upcaster sidecar's descriptor (readiness refusals, no status), a busy or
+# stopped component (UNAVAILABLE) and a passed deadline (DEADLINE_EXCEEDED,
+# which this client raises for its own timeout too). Each must reach the
+# client with its number, its args, its status and its English, or a caller
+# reading one gets a bare code with nothing to say what it means.
+@pytest.mark.parametrize(
+    ("number", "key", "args", "status"),
+    [
+        (
+            50,
+            "ANGZARR_REASON_UPCASTER_NOT_ITS_COMPONENT",
+            ("component", "aggregate", "described_component", "described_aggregate"),
+            None,
+        ),
+        (
+            51,
+            "ANGZARR_REASON_UPCAST_FROM_CURRENT_TYPE",
+            ("component", "from_type"),
+            None,
+        ),
+        (52, "ANGZARR_REASON_UPCAST_RULE_DUPLICATE", ("component", "from_type"), None),
+        (
+            53,
+            "ANGZARR_REASON_UPCAST_CHAIN_NOT_CURRENT",
+            ("component", "from_type", "to_type"),
+            None,
+        ),
+        (54, "ANGZARR_REASON_COMPONENT_BUSY", ("component",), GrpcCode.UNAVAILABLE),
+        (55, "ANGZARR_REASON_COMPONENT_STOPPED", ("component",), GrpcCode.UNAVAILABLE),
+        (
+            56,
+            "ANGZARR_REASON_DEADLINE_PASSED",
+            ("deadline",),
+            GrpcCode.DEADLINE_EXCEEDED,
+        ),
+    ],
+)
+def test_the_upcaster_and_component_keys_reach_the_client(number, key, args, status):
+    assert reasons_pb2.AngzarrReason.Name(number) == key
+    assert reason_args.ARGS[key] == args
+    assert reason_args.STATUSES[key] == status
+    assert key in _spec(), f"{key} has no English in the spec's catalog"
+    filled = {arg: f"<{arg}>" for arg in args}
+    text = diagnostic.render(key, filled)
+    assert text != diagnostic.display(key, filled), "rendered as its code, not English"
+    assert "{$" not in text, text

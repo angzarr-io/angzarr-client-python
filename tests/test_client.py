@@ -1,11 +1,13 @@
 """Tests for client classes."""
 
 import os
+import time
 from unittest.mock import Mock, patch
 from uuid import UUID
 
 import grpc
 import pytest
+from google.protobuf.timestamp_pb2 import Timestamp
 
 from angzarr_client._pb import (
     CommandBook,
@@ -206,6 +208,60 @@ class TestCommandHandlerClient:
         client = CommandHandlerClient(channel)
         client.close()
         channel.close.assert_called_once()
+
+    def test_its_own_timeout_fails_keyed_with_the_instant_it_fell(self) -> None:
+        """Decision 14.156: the client's own timeout is
+        ANGZARR_REASON_DEADLINE_PASSED, its ``deadline`` the instant the
+        timeout fell, RFC 3339 in UTC with a trailing Z: when the caller
+        gave up, not when the error was read."""
+        channel = self._mock_channel()
+        client = CommandHandlerClient(channel)
+        client._stub.Handle = Mock(
+            side_effect=MockRpcError(grpc.StatusCode.DEADLINE_EXCEEDED)
+        )
+        before = time.time_ns()
+        with pytest.raises(GRPCError) as err:
+            client.handle(CommandBook(), timeout=2.5)
+        after = time.time_ns()
+        assert err.value.code == "ANGZARR_REASON_DEADLINE_PASSED"
+        deadline = err.value.details["deadline"]
+        assert deadline.endswith("Z"), deadline
+        fell = Timestamp()
+        fell.FromJsonString(deadline)
+        assert before + 2_500_000_000 <= fell.ToNanoseconds() <= after + 2_500_000_000
+
+    def test_the_deadline_is_the_timeout_after_the_call_to_the_nanosecond(
+        self,
+    ) -> None:
+        """The ``deadline`` is the exact instant the timeout fell, not an
+        approximation of it: with the clock stopped, a 2.5 s timeout falls
+        exactly 2.5 s on. The wall-clock test above admits any instant
+        between its two clock reads, so a seconds-to-nanoseconds scale off
+        by a few nanoseconds would pass it; this one would not."""
+        channel = self._mock_channel()
+        client = CommandHandlerClient(channel)
+        client._stub.Handle = Mock(
+            side_effect=MockRpcError(grpc.StatusCode.DEADLINE_EXCEEDED)
+        )
+        stopped = Mock(time_ns=Mock(return_value=1_700_000_000_000_000_000))
+        with (
+            patch("angzarr_client.client.time", stopped),
+            pytest.raises(GRPCError) as err,
+        ):
+            client.handle(CommandBook(), timeout=2.5)
+        assert err.value.details["deadline"] == "2023-11-14T22:13:22.500Z"
+
+    def test_a_call_with_no_timeout_reports_no_deadline(self) -> None:
+        """A caller that set no timeout has no deadline of its own: a bare
+        DEADLINE_EXCEEDED from elsewhere is reported as answered."""
+        channel = self._mock_channel()
+        client = CommandHandlerClient(channel)
+        client._stub.Handle = Mock(
+            side_effect=MockRpcError(grpc.StatusCode.DEADLINE_EXCEEDED)
+        )
+        with pytest.raises(GRPCError) as err:
+            client.handle(CommandBook())
+        assert err.value.code == "GRPC_ERROR"
 
 
 class TestDomainClient:

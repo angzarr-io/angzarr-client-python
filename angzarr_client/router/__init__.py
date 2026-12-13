@@ -5,12 +5,13 @@ code and the answer, on the component contract's messages
 folds the starting state and the pages it is given, runs a command's or a
 fact's handler and its continuations (Handle, Record), a policy's and a
 process manager's reaction to one stream's book of events and their one
-refusal callback (React, ReactToRefusal), and a projector (Project), and
-turns whatever escapes business code into a key and its args. Everything
-else (admission, upcasting, snapshots, envelope checks, descriptor
-validation, output checks and stamping, conflict judgement) is the
-coordinator's. The handler-contract tier of angzarr-project is its complete
-contract."""
+refusal callback (React, ReactToRefusal), a projector (Project) and an
+upcaster sidecar's rules (:class:`UpcasterDispatch`, Upcast), and turns
+whatever escapes business code into a key and its args. Everything else
+(upcasting on the read and input paths, admission, snapshots, envelope
+checks, descriptor validation, output checks and stamping, conflict
+judgement) is the coordinator's. The handler-contract tier of
+angzarr-project is its complete contract."""
 
 from .aggregate import AggregateDispatch, Emit, NotIdempotent, Rebuilder
 from .context import (
@@ -33,6 +34,7 @@ from .policy import PolicyDispatch, RefusalContext, command, fact
 from .process_manager import ProcessManagerDispatch, Reaction
 from .projector import ProjectorDispatch
 from .router import Router
+from .upcaster import UpcasterDispatch
 
 __all__ = [
     "AggregateDispatch",
@@ -53,6 +55,7 @@ __all__ = [
     "RetryableBug",
     "Router",
     "UnclassifiedError",
+    "UpcasterDispatch",
     "any_decode_error",
     "command",
     "current_cover",

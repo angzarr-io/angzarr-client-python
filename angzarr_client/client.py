@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import os
+import time
 from enum import Enum
 from typing import TYPE_CHECKING
 from uuid import UUID as PyUUID
 
 import grpc
+from google.protobuf.timestamp_pb2 import Timestamp
 
 from ._args import _as_uuid
 from .errors import GRPCError, TransportError
@@ -15,7 +17,7 @@ from .helpers import correlated_metadata, uuid_to_proto
 from .retry import RetryPolicy, default_retry_policy
 
 if TYPE_CHECKING:
-    from typing_extensions import Self
+    from typing import Self
 
     from .builder import CommandBuilder, QueryBuilder
 from ._pb import (
@@ -141,18 +143,32 @@ def _create_channel(endpoint: str) -> grpc.Channel:
 _CLOSED_CHANNEL_MESSAGE = "Cannot invoke RPC on closed channel!"
 
 
+def _deadline(timeout: float | None) -> str | None:
+    """The instant ``timeout`` seconds from now falls, RFC 3339 in UTC with
+    a trailing Z; None for a call with no timeout."""
+    if timeout is None:
+        return None
+    fell = Timestamp()
+    fell.FromNanoseconds(time.time_ns() + round(timeout * 1_000_000_000))
+    return fell.ToJsonString()
+
+
 def _invoke(rpc, request, *, timeout: float | None, metadata, stream: bool = False):
     """Invoke a stub method, mapping transport failures to client errors.
 
-    A gRPC status becomes :class:`GRPCError`; an RPC on a closed channel
-    becomes :class:`TransportError` (a connection error). Streaming
-    responses are drained so their status surfaces here.
+    A gRPC status becomes :class:`GRPCError`; the client's own timeout, a
+    DEADLINE_EXCEEDED with no ErrorInfo, is keyed
+    ``ANGZARR_REASON_DEADLINE_PASSED`` with the instant it fell (decision
+    14.156). An RPC on a closed channel becomes :class:`TransportError` (a
+    connection error). Streaming responses are drained so their status
+    surfaces here.
     """
+    deadline = _deadline(timeout)
     try:
         response = rpc(request, timeout=timeout, metadata=metadata)
         return list(response) if stream else response
     except grpc.RpcError as e:
-        raise GRPCError(e) from e
+        raise GRPCError(e, deadline=deadline) from e
     except ValueError as e:
         if str(e) == _CLOSED_CHANNEL_MESSAGE:
             raise TransportError(e, details={"reason": "channel closed"}) from e

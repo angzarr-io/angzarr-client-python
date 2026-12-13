@@ -21,8 +21,14 @@ optionally, its own gRPC services; the host exposes:
   ``ProjectorService`` (Project);
 
 An upcaster is its component's sidecar, a process of its own (decision
-14.39): a host given only an upcaster serves ``UpcasterService`` and health,
-and nothing else; a host given a component and an upcaster refuses to start
+14.39): a host given only an upcaster (an
+:class:`angzarr_client.router.UpcasterDispatch`) serves ``UpcasterService``
+over its rules, ``ComponentService`` and health, and nothing else. Its
+Describe answers the descriptor's upcaster arm (decision 14.155;
+angzarr-project ``docs/design/upcasting.md`` §8), which the host builds
+from the rules registered with it when it starts, naming the component the
+upcaster is part of under the host's ``rules_version``; business code never
+writes it. A host given a component and an upcaster refuses to start
 (``ANGZARR_REASON_UPCASTER_WITH_COMPONENT``).
 
 Dispatch is the router's. A coded failure from the router travels as its
@@ -53,7 +59,7 @@ import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING
 
 import grpc
 import structlog
@@ -80,13 +86,14 @@ from .proto.io.angzarr.component.v1 import (
     upcaster_pb2,
     upcaster_pb2_grpc,
 )
-from .proto.io.angzarr.component.v1 import upcaster_pb2 as upcast_messages
 from .proto.io.angzarr.v1 import reason_args
 from .readiness import Probe, TransportProbe, TransportSignal
 from .server import get_transport_config
 
 if TYPE_CHECKING:
-    from typing_extensions import Self
+    from typing import Self
+
+    from .router import UpcasterDispatch
 
 _SERVING = health_pb2.HealthCheckResponse.SERVING
 _NOT_SERVING = health_pb2.HealthCheckResponse.NOT_SERVING
@@ -122,14 +129,6 @@ FRAMEWORK_SERVICES = (
 
 class ConfigurationError(ClientError):
     """The host cannot start as configured."""
-
-
-class Upcaster(Protocol):
-    """An application upcaster: legacy event shapes in, current shapes out."""
-
-    def upcast(
-        self, request: upcast_messages.UpcastRequest
-    ) -> upcast_messages.UpcastResponse: ...
 
 
 def grpc_status_code(code: int) -> grpc.StatusCode:
@@ -242,12 +241,12 @@ class _ProjectorServicer(projector_pb2_grpc.ProjectorServiceServicer):
 
 
 class _UpcasterServicer(upcaster_pb2_grpc.UpcasterServiceServicer):
-    def __init__(self, upcaster: Upcaster, dispatcher: _Dispatcher) -> None:
+    def __init__(self, upcaster: UpcasterDispatch, dispatcher: _Dispatcher) -> None:
         self._upcaster = upcaster
         self._dispatcher = dispatcher
 
     async def Upcast(self, request, context):
-        return await self._dispatcher.call(context, self._upcaster.upcast, request)
+        return await self._dispatcher.call(context, self._upcaster.dispatch, request)
 
 
 class _RecordingHealth(health_aio.HealthServicer):
@@ -296,14 +295,16 @@ class ComponentHost:
         self._log = logger if logger is not None else structlog.get_logger(__name__)
         # The one component's kind service, once registered.
         self._kind: str | None = None
-        #: The hosted component's generated ComponentDescriptor, which
-        #: Describe answers unchanged; None before one is registered.
+        #: What Describe answers: the hosted component's generated
+        #: ComponentDescriptor, unchanged, or an upcaster sidecar's, built
+        #: from its rules when the host starts; None before either.
         self.descriptor = None
         self._component_name: str | None = None
         # Components registered after the first: never hosted; start()
         # refuses while any is.
         self._refused: list[str] = []
-        self._upcaster: Upcaster | None = None
+        self._upcaster: UpcasterDispatch | None = None
+        self._upcaster_component = ""
         self._app_services: list[_Service] = []
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
@@ -369,13 +370,18 @@ class ComponentHost:
             dispatch.rules_version = self.rules_version
         return dispatch
 
-    def add_upcaster(self, upcaster: Upcaster) -> ComponentHost:
-        """Serve UpcasterService over ``upcaster``: the host is its
-        component's upcaster sidecar (decision 14.39), serving the upcaster
-        and health only. Its component's coordinator calls it; a host given
-        a component too refuses to start
+    def add_upcaster(self, upcaster: UpcasterDispatch, component: str) -> ComponentHost:
+        """Serve ``upcaster``'s rules: the host is the upcaster sidecar of
+        the component named ``component`` (decision 14.39), serving
+        UpcasterService over the rules, ComponentService and health only.
+        Describe answers the upcaster arm the host builds from the rules
+        registered by the time it starts
+        (:meth:`~angzarr_client.router.UpcasterDispatch.descriptor`, under
+        the host's ``rules_version``; decision 14.155). Its component's
+        coordinator calls it; a host given a component too refuses to start
         (``ANGZARR_REASON_UPCASTER_WITH_COMPONENT``)."""
         self._upcaster = upcaster
+        self._upcaster_component = component
         return self
 
     def add_service(
@@ -397,7 +403,7 @@ class ComponentHost:
         if self._kind is not None:
             served |= {COMPONENT_SERVICE, self._kind}
         if self._upcaster is not None:
-            served.add(UPCASTER_SERVICE)
+            served |= {COMPONENT_SERVICE, UPCASTER_SERVICE}
         framework = [name for name in FRAMEWORK_SERVICES if name in served]
         return framework + [s.name for s in self._app_services]
 
@@ -425,6 +431,10 @@ class ComponentHost:
             )
         if self._thread is not None:
             raise ConfigurationError(codes.HOST_ALREADY_STARTED)
+        if self._upcaster is not None:
+            self.descriptor = self._upcaster.descriptor(
+                self._upcaster_component, self.rules_version
+            )
         if address is None:
             _transport, address = get_transport_config()
         self._loop = asyncio.new_event_loop()
@@ -524,7 +534,7 @@ class ComponentHost:
         dispatcher = _Dispatcher(self._executor, self._log)
         server = grpc.aio.server()
         router = self.router
-        if self._kind is not None:
+        if COMPONENT_SERVICE in self.services:
             component_pb2_grpc.add_ComponentServiceServicer_to_server(
                 _ComponentServicer(self.descriptor), server
             )
