@@ -15,6 +15,7 @@ import threading
 
 import grpc
 import pytest
+from google.protobuf import any_pb2
 from google.rpc import error_details_pb2, status_pb2
 from grpc_health.v1 import health_pb2, health_pb2_grpc
 
@@ -40,7 +41,13 @@ from angzarr_client.proto.io.angzarr.component.v1 import (
     upcaster_pb2_grpc,
 )
 from angzarr_client.proto.io.angzarr.v1 import types_pb2
-from angzarr_client.router import CodedError, GrpcCode, Router, pack
+from angzarr_client.router import (
+    CodedError,
+    GrpcCode,
+    Router,
+    UpcasterDispatch,
+    pack,
+)
 
 from . import contract as fx
 from .contract import TEST_RULES_VERSION, described
@@ -233,50 +240,83 @@ def test_projector_project_answers_the_projection(started):
     ) == counter_pb2.CounterProjectorState(count=2)
 
 
-class _FailingUpcaster:
-    def __init__(self, error: Exception) -> None:
-        self.error = error
-
-    def upcast(self, request):
-        raise self.error
+_LEGACY = "test.counter.v0.Increased"
+_CURRENT = "test.counter.Increased"
 
 
-class _EchoUpcaster:
-    """An upcaster with no legacy shapes: each page comes back unchanged,
-    keyed by its sequence."""
-
-    def upcast(self, request):
-        return upcaster_pb2.UpcastResponse(
-            pages=[
-                upcaster_pb2.Upcasted(sequence=page.sequence, payload=page.event)
-                for page in request.pages.events
-            ]
-        )
+def _legacy_page(sequence: int) -> types_pb2.EventPage:
+    return types_pb2.EventPage(
+        event=any_pb2.Any(type_url="/" + _LEGACY, value=bytes([sequence])),
+        sequence=types_pb2.Sequence(sequence=sequence),
+    )
 
 
-def _upcaster_host(upcaster) -> ComponentHost:
-    """An upcaster sidecar's host: the upcaster alone (decision 14.39)."""
-    return ComponentHost(Router()).add_upcaster(upcaster)
+def _upcaster(rule=None) -> UpcasterDispatch:
+    """The counter's upcaster: its v0 event to the current one, keeping the
+    bytes, unless ``rule`` replaces it."""
+
+    def renamed(any):
+        return any_pb2.Any(type_url="/" + _CURRENT, value=any.value)
+
+    return UpcasterDispatch("counter-upcaster", "counter").rule(
+        _LEGACY, [_CURRENT], rule or renamed
+    )
 
 
-def test_an_upcaster_only_host_serves_upcaster_service_and_health(started):
-    host = _upcaster_host(_EchoUpcaster())
-    assert host.services == [UPCASTER_SERVICE]
+def _raising(error: Exception):
+    def rule(_any):
+        raise error
+
+    return rule
+
+
+def _upcaster_host(upcaster: UpcasterDispatch) -> ComponentHost:
+    """The counter's upcaster sidecar's host: the upcaster alone (decision
+    14.39), part of the component named Counter."""
+    host = ComponentHost(Router(), rules_version=TEST_RULES_VERSION)
+    return host.add_upcaster(upcaster, "Counter")
+
+
+def test_an_upcaster_only_host_serves_describe_upcast_and_health(started):
+    # Decision 14.155: a sidecar serves ComponentService beside
+    # UpcasterService, so its coordinator can pull its rules and route by
+    # them; health covers both, or the coordinator waits on a service it
+    # never sees ready.
+    host = _upcaster_host(_upcaster())
+    assert host.services == [COMPONENT_SERVICE, UPCASTER_SERVICE]
     channel = started(host)
-    for name in ("", UPCASTER_SERVICE):
+    for name in ("", COMPONENT_SERVICE, UPCASTER_SERVICE):
         _wait_serving(channel, name)
-    assert host.health_status(COMPONENT_SERVICE) is None
-    with pytest.raises(grpc.RpcError) as err:
-        component_pb2_grpc.ComponentServiceStub(channel).Describe(
-            component_pb2.DescribeRequest(), timeout=5
-        )
-    assert err.value.code() == grpc.StatusCode.UNIMPLEMENTED
+    assert host.health_status(COMMAND_HANDLER_SERVICE) is None
+
+
+def test_an_upcaster_sidecar_describes_its_rules_under_its_component(started):
+    # Decision 14.155, upcasting.md §8: Describe answers the upcaster arm,
+    # built by the host from the rules registered with it (never given by
+    # business code), naming the component it is part of (not the
+    # upcaster's own name: ANGZARR_REASON_UPCASTER_NOT_ITS_COMPONENT) under
+    # the host's build version. A rule registered after add_upcaster is
+    # described too: the coordinator routes only what is described.
+    upcaster = _upcaster()
+    host = _upcaster_host(upcaster)
+    upcaster.rule("test.counter.v0.Reset", [_CURRENT], lambda any: any)
+    channel = started(host)
+    described = component_pb2_grpc.ComponentServiceStub(channel).Describe(
+        component_pb2.DescribeRequest(), timeout=5
+    )
+    assert described == upcaster.descriptor("Counter", TEST_RULES_VERSION)
+    assert described.WhichOneof("kind") == "upcaster"
+    assert [r.from_type for r in described.upcaster.rules] == [
+        _LEGACY,
+        "test.counter.v0.Reset",
+    ]
+    assert host.descriptor == described
 
 
 def test_a_component_host_refuses_an_upcaster():
     # Decision 14.39: an upcaster is served by its own sidecar process,
     # never beside the component's business code.
-    host = _counter_host().add_upcaster(_EchoUpcaster())
+    host = _counter_host().add_upcaster(_upcaster(), "counter")
     try:
         with pytest.raises(ConfigurationError) as refused:
             host.start("127.0.0.1:0")
@@ -291,29 +331,40 @@ def test_a_component_host_refuses_an_upcaster():
         host.stop()
 
 
-def test_an_upcaster_returns_the_events_it_upcasts(started):
-    channel = started(_upcaster_host(_EchoUpcaster()))
+def test_an_upcaster_answers_each_page_upcast_keyed_by_its_sequence(started):
+    # The coordinator splices the answer back by key (decision 14.96): over
+    # gRPC the host answers what the rules make of each page.
+    channel = started(_upcaster_host(_upcaster()))
     stub = upcaster_pb2_grpc.UpcasterServiceStub(channel)
-    events = fx.prior_history(2).pages
     request = upcaster_pb2.UpcastRequest(
-        aggregate="counter", pages=upcaster_pb2.UpcastPages(events=events)
+        aggregate="counter",
+        pages=upcaster_pb2.UpcastPages(events=[_legacy_page(4), _legacy_page(9)]),
     )
     answer = stub.Upcast(request, timeout=5)
-    assert [(p.sequence, p.payload) for p in answer.pages] == [
-        (e.sequence, e.event) for e in events
+    assert [(p.sequence.sequence, p.payload) for p in answer.pages] == [
+        (4, any_pb2.Any(type_url="/" + _CURRENT, value=bytes([4]))),
+        (9, any_pb2.Any(type_url="/" + _CURRENT, value=bytes([9]))),
     ]
+
+
+def _failed_upcast(started, error: Exception) -> grpc.RpcError:
+    channel = started(_upcaster_host(_upcaster(_raising(error))))
+    stub = upcaster_pb2_grpc.UpcasterServiceStub(channel)
+    request = upcaster_pb2.UpcastRequest(
+        aggregate="counter", pages=upcaster_pb2.UpcastPages(events=[_legacy_page(0)])
+    )
+    with pytest.raises(grpc.RpcError) as err:
+        stub.Upcast(request, timeout=5)
+    return err.value
 
 
 def test_an_upcaster_coded_error_travels_as_its_key_and_args(started):
     error = CodedError("LEGACY_SHAPE", GrpcCode.FAILED_PRECONDITION, {"k": "v"})
-    channel = started(_upcaster_host(_FailingUpcaster(error)))
-    stub = upcaster_pb2_grpc.UpcasterServiceStub(channel)
-    with pytest.raises(grpc.RpcError) as err:
-        stub.Upcast(upcaster_pb2.UpcastRequest(), timeout=5)
-    assert err.value.code() == grpc.StatusCode.FAILED_PRECONDITION
+    err = _failed_upcast(started, error)
+    assert err.code() == grpc.StatusCode.FAILED_PRECONDITION
     # Decision 14.37: the status message IS the reason key.
-    assert err.value.details() == "LEGACY_SHAPE"
-    info = _error_info(err.value)
+    assert err.details() == "LEGACY_SHAPE"
+    info = _error_info(err)
     assert (info.reason, dict(info.metadata)) == ("LEGACY_SHAPE", {"k": "v"})
 
 
@@ -321,18 +372,15 @@ def test_an_unexpected_exception_is_unhandled_caused_by_a_panic(started):
     # Decision 14.37: an escaped exception is
     # ANGZARR_REASON_UNHANDLED_HANDLER_ERROR with cause
     # ANGZARR_REASON_HANDLER_PANICKED; its text stays in the host's own log.
-    channel = started(_upcaster_host(_FailingUpcaster(RuntimeError("boom"))))
-    stub = upcaster_pb2_grpc.UpcasterServiceStub(channel)
-    with pytest.raises(grpc.RpcError) as err:
-        stub.Upcast(upcaster_pb2.UpcastRequest(), timeout=5)
-    assert err.value.code() == grpc.StatusCode.INTERNAL
-    assert err.value.details() == "ANGZARR_REASON_UNHANDLED_HANDLER_ERROR"
-    info = _error_info(err.value)
+    err = _failed_upcast(started, RuntimeError("boom"))
+    assert err.code() == grpc.StatusCode.INTERNAL
+    assert err.details() == "ANGZARR_REASON_UNHANDLED_HANDLER_ERROR"
+    info = _error_info(err)
     assert (info.reason, dict(info.metadata)) == (
         "ANGZARR_REASON_UNHANDLED_HANDLER_ERROR",
         {"cause": "ANGZARR_REASON_HANDLER_PANICKED"},
     )
-    raw = dict(err.value.trailing_metadata())["grpc-status-details-bin"]
+    raw = dict(err.trailing_metadata())["grpc-status-details-bin"]
     assert b"boom" not in raw
 
 
@@ -475,7 +523,7 @@ def test_stopping_an_unstarted_owning_host_closes_its_router():
 
 
 def test_start_serves_an_upcaster_only_host_and_refuses_a_second_start():
-    host = _upcaster_host(_EchoUpcaster())
+    host = _upcaster_host(_upcaster())
     assert host.start("127.0.0.1:0")
     host.stop(grace=0)
     with pytest.raises(ConfigurationError) as refused:

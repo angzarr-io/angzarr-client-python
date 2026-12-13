@@ -8,10 +8,11 @@ The home of [Angzarr](https://angzarr.io) for Python:
   (`io.angzarr.component.v1`) and does only dispatch. It routes by type
   URL, folds the history the coordinator delivers, and runs a command's or
   a fact's handler (Handle, Record), a policy's or a process manager's
-  reaction and its refusal callback (React, ReactToRefusal), and a
-  projector (Project). Whatever escapes business code becomes a key and its
-  args. Admission, upcasting, snapshots, descriptor validation, output
-  checks and conflict judgement are the coordinator's. Its complete
+  reaction and its refusal callback (React, ReactToRefusal), a projector
+  (Project), and an upcaster sidecar's rules (Upcast). Whatever escapes
+  business code becomes a key and its args. Admission, upcasting on the
+  read and input paths, snapshots, descriptor validation, output checks and
+  conflict judgement are the coordinator's. Its complete
   contract is angzarr-project's `features/handler-contract/` tier, which
   the Rust router (`angzarr-router`, the reference) runs too.
 - **Coordinator clients**: `CommandHandlerClient`, `QueryClient`,
@@ -77,14 +78,15 @@ policy on `PolicyService` and a process manager on `ProcessManagerService`
 a component beside an upcaster (`ANGZARR_REASON_UPCASTER_WITH_COMPONENT`)
 and a second start (`HOST_ALREADY_STARTED`). An upcaster is its
 component's sidecar, a process of its own (decision 14.39): a host given
-only `add_upcaster` serves `UpcasterService` and health.
+only `add_upcaster` serves `UpcasterService`, `ComponentService` and
+health (see "An upcaster sidecar" below).
 
 `rules_version` is the binary's full build version: every answer of the
 hosted component reports it, unless its table carries its own
 (`with_rules_version`). The host always serves
 `ComponentService.Describe`, answered with the descriptor it was given,
-unchanged; the coordinator pulls it and judges it, and the host checks
-nothing. The transport comes from the environment: `TRANSPORT_TYPE=tcp`
+unchanged (an upcaster sidecar's, the one it builds from the rules); the
+coordinator pulls it and judges it, and the host checks nothing. The transport comes from the environment: `TRANSPORT_TYPE=tcp`
 (default; `ANGZARR_BIND_ADDRESS`, else `[::]:$PORT`) or
 `TRANSPORT_TYPE=uds` (`$UDS_BASE_PATH/$SERVICE_NAME[-<qualifier>].sock`,
 removed on shutdown). Health reports `NOT_SERVING` until the server
@@ -206,6 +208,47 @@ once rolled back, its undo.
 helper (decision 14.104): it runs a step, folds its events into a copy of
 the state, and runs it again there. It raises `NotIdempotent` when the
 second run emits anything or continues.
+
+### An upcaster sidecar
+
+An upcaster brings stored events, and commands or facts sent in an old
+shape, to their current shape (angzarr-project's
+`docs/design/upcasting.md`). It is part of its component, served by a
+process of its own, and only that component's coordinator calls it.
+`UpcasterDispatch` (`angzarr_client.router`) holds its rules, each
+registered with the fully-qualified type it takes and the types it may
+produce:
+
+```python
+from angzarr_client import ComponentHost
+from angzarr_client.router import UpcasterDispatch
+
+upcaster = (
+    UpcasterDispatch("counter-upcaster", "counter")
+    .rule("my.v1.Increased", ["my.v2.Increased"], lambda old: v2_from(old))
+    .split_rule("my.v1.Batch", ["my.v2.Increased"], lambda old: parts_of(old))
+)
+host = ComponentHost(rules_version=__version__)
+host.add_upcaster(upcaster, "Counter")   # the name of the component it is part of
+host.run()
+```
+
+A rule is handed the old payload (an `Any`) and answers the new one (an
+`Any`, or a message, packed). A payload goes through every rule its type
+reaches, each rule at most once, and is answered as is when none applies;
+a split rule answers one stored event's parts, in order (decision
+14.123). The answer is keyed by each page's sequence (with its part), or
+`no_sequence` for a lone command or fact payload, which cannot split. A
+rule that fails, a split into no parts and a split of a lone payload are
+rule bugs: `ANGZARR_REASON_UNHANDLED_HANDLER_ERROR`, caused by the rule's
+source type.
+
+The sidecar's `ComponentService.Describe` answers the descriptor's
+upcaster arm (decision 14.155), which the host builds when it starts from
+the rules registered by then (`UpcasterDispatch.descriptor`): the
+component's name, the host's `rules_version`, the aggregate and each
+rule's `from_type` and `to_types`. The coordinator checks it against its
+component and calls the sidecar only for payloads a rule takes.
 
 ### As a child of an in-app runtime
 

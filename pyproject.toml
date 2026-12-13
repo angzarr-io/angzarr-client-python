@@ -162,6 +162,7 @@ source_paths = [
     "angzarr_client/router/process_manager.py",
     "angzarr_client/router/projector.py",
     "angzarr_client/router/router.py",
+    "angzarr_client/router/upcaster.py",
 ]
 pytest_add_cli_args_test_selection = ["tests/"]
 # mutmut runs the suite from a copy under mutants/: the tests read the spec
