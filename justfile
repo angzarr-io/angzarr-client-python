@@ -7,10 +7,12 @@ TOP := justfile_directory()
 # Shared hooks from the spec submodule (scan-secrets, submodule guards).
 import? 'angzarr-project/submodule.just'
 
-# The angzarr CLI whose Python scaffold `codegen-check` runs, built from
-# angzarr-cli at this revision into .tools/ (`just cli`). ANGZARR_CLI points
-# at another binary instead (e.g. a local angzarr-cli build).
-CLI_REV := "ad7b4f2ea4c091ca7c48f51fb71015a35214b04f"
+# The angzarr CLI whose Python scaffold `codegen-check` runs: angzarr-cli,
+# whose `scaffold python` is angzarr-build's scaffold_python_into, built at
+# this full commit into .tools/ (`just cli`). ANGZARR_CLI points at another
+# binary instead (e.g. a local angzarr-cli build).
+CLI_REPO := "https://github.com/angzarr-io/angzarr-cli.git"
+CLI_REV := "b61357e559de8a58af41dcdf50e2f951103a673c"
 CLI := env_var_or_default("ANGZARR_CLI", TOP / ".tools" / "bin" / "angzarr")
 
 
@@ -24,14 +26,22 @@ proto:
     cd {{TOP}} && uv run --extra dev python scripts/proto_build.py proto
 
 # Install the angzarr CLI at CLI_REV into .tools/ with cargo (skipped when
-# ANGZARR_CLI names another binary).
+# ANGZARR_CLI names another binary). The source is CLI_REV's tree alone,
+# fetched into a scratch directory without its submodule (the spec, which
+# only the CLI's tests read; `cargo install --git` would fetch it too), and
+# built from inside it, so its rust-toolchain.toml picks the toolchain.
 cli:
     #!/usr/bin/env bash
     set -euo pipefail
     if [ -n "${ANGZARR_CLI:-}" ]; then echo "using ANGZARR_CLI=$ANGZARR_CLI"; exit 0; fi
     if [ -x "{{CLI}}" ] && [ "$(cat {{TOP}}/.tools/angzarr.rev 2>/dev/null)" = "{{CLI_REV}}" ]; then exit 0; fi
-    cargo install --quiet --locked --git https://github.com/angzarr-io/angzarr-cli-legacy --rev {{CLI_REV}} angzarr-cli --root {{TOP}}/.tools
-    echo "{{CLI_REV}}" > {{TOP}}/.tools/angzarr.rev
+    src="$(mktemp -d)"
+    trap 'rm -rf "$src"' EXIT
+    git init --quiet "$src"
+    git -C "$src" fetch --quiet --depth 1 "{{CLI_REPO}}" "{{CLI_REV}}"
+    git -C "$src" checkout --quiet --detach FETCH_HEAD
+    (cd "$src" && cargo install --quiet --locked --path crates/angzarr-cli --root "{{TOP}}/.tools")
+    echo "{{CLI_REV}}" > "{{TOP}}/.tools/angzarr.rev"
 
 # The handler-contract tier's fixture messages
 # (angzarr-project/features/handler-contract/fixture/*.proto) generated into
