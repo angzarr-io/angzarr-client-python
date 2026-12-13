@@ -298,7 +298,10 @@ answers nothing), `execute()` / `handle()` (Handle: a `CommandResult`,
 projections of the synchronous projectors named). A fact is recorded with
 `record()` (Record: `Accepted`) or `record_sync()` (RecordSync: as Record,
 and the projections). A stale expected sequence fails with an error whose
-`is_aborted()` is true. `list_streams(aggregate=None)` lists every
+`is_aborted()` is true. Every call takes a `timeout` in seconds; a call
+it ends fails DEADLINE_EXCEEDED `ANGZARR_REASON_DEADLINE_PASSED`, its
+`deadline` the instant the timeout fell (RFC 3339, UTC), as a server's
+cut at the caller's deadline does (decision 14.156). `list_streams(aggregate=None)` lists every
 stream, or one aggregate's; a caller not allowed to list is refused
 PERMISSION_DENIED, never answered an empty list.
 

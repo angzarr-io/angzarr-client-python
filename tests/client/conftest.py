@@ -19,10 +19,6 @@ from tests.conftest import SCENARIO_IDS_ATTR
 PENDING = {
     "C-0336": "angzarr_client exposes no connect-timeout option on connect()",
     "C-0337": "angzarr_client exposes no keep-alive option on connect()",
-    "C-0206": (
-        "the client's own timeout is a bare DEADLINE_EXCEEDED, not keyed "
-        "ANGZARR_REASON_DEADLINE_PASSED with its deadline (decision 14.156)"
-    ),
 }
 
 DIVERGENCES: dict[str, tuple[str, str]] = {}

@@ -21,11 +21,13 @@ from collections.abc import Mapping
 from typing import Any
 
 import grpc
+from google.protobuf import any_pb2
 from google.protobuf.message import DecodeError
 from google.rpc import error_details_pb2, status_pb2
 
 from .diagnostic import display, render
 from .error_codes import codes
+from .proto.io.angzarr.v1 import reason_args
 
 
 class ClientError(Exception):
@@ -113,6 +115,12 @@ class TransportError(ClientError):
 # ``google.rpc.Status``.
 _STATUS_DETAILS_KEY = "grpc-status-details-bin"
 
+# The reverse-DNS domain of every ErrorInfo angzarr answers (the router's
+# ERROR_INFO_DOMAIN, which this module may not import).
+_ERROR_INFO_DOMAIN = "angzarr.io"
+
+_DEADLINE_EXCEEDED = grpc.StatusCode.DEADLINE_EXCEEDED.value[0]
+
 
 def _rpc_status(rpc_error: grpc.RpcError) -> status_pb2.Status:
     """The ``google.rpc.Status`` an RPC failed with: the one its
@@ -129,6 +137,22 @@ def _rpc_status(rpc_error: grpc.RpcError) -> status_pb2.Status:
     return status_pb2.Status(
         code=rpc_error.code().value[0], message=rpc_error.details() or ""
     )
+
+
+def _deadline_passed(deadline: str) -> status_pb2.Status:
+    """The status a server answers when it cuts a call at the caller's
+    deadline (decision 14.156): DEADLINE_EXCEEDED
+    ``ANGZARR_REASON_DEADLINE_PASSED``, the instant it fell as ``deadline``."""
+    key = codes.ANGZARR_REASON_DEADLINE_PASSED
+    info = any_pb2.Any()
+    info.Pack(
+        error_details_pb2.ErrorInfo(
+            reason=key,
+            domain=_ERROR_INFO_DOMAIN,
+            metadata={reason_args.DEADLINE: deadline},
+        )
+    )
+    return status_pb2.Status(code=_DEADLINE_EXCEEDED, message=key, details=[info])
 
 
 def _error_info(status: status_pb2.Status) -> error_details_pb2.ErrorInfo | None:
@@ -148,6 +172,13 @@ class GRPCError(ClientError):
     14.37: on the wire the status message is the key, its ``ErrorInfo`` the
     key and the args); a status with no ``ErrorInfo`` is ``GRPC_ERROR`` with
     no args. :meth:`status` is the whole ``google.rpc.Status``.
+
+    ``deadline`` is the instant the caller's own timeout fell (RFC 3339, UTC,
+    a trailing ``Z``), when it set one. A DEADLINE_EXCEEDED with no
+    ``ErrorInfo`` is then that timeout, gRPC's own, and is keyed as a server
+    keys a deadline it cuts (decision 14.156):
+    ``ANGZARR_REASON_DEADLINE_PASSED`` with that ``deadline``, its status the
+    server's would be. A server's own keyed answer is kept as sent.
     """
 
     def __init__(
@@ -156,10 +187,15 @@ class GRPCError(ClientError):
         *,
         code: str | None = None,
         details: Mapping[str, Any] | None = None,
+        deadline: str | None = None,
     ):
         self._rpc_error = cause
         self._status = _rpc_status(cause)
         info = _error_info(self._status)
+        timed_out = self._status.code == _DEADLINE_EXCEEDED
+        if info is None and deadline is not None and timed_out:
+            self._status = _deadline_passed(deadline)
+            info = _error_info(self._status)
         if code is None:
             code = info.reason if info is not None else codes.GRPC_ERROR
         if details is None and info is not None:

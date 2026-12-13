@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 
 import grpc
 import pytest
+from google.protobuf.timestamp_pb2 import Timestamp
 from pytest_bdd import given, parsers, scenarios, then, when
 
 from angzarr_client._pb import CommandResult, CommandSyncResult, EventBook
@@ -488,6 +489,21 @@ def _then_deadline(state: _World) -> None:
     err = state.err()
     assert isinstance(err, GRPCError)
     assert err.grpc_code == grpc.StatusCode.DEADLINE_EXCEEDED
+
+
+@then(parsers.parse("the failure is {status} with reason {reason} and arg {arg}"))
+def _then_failure_keyed(state: _World, status: str, reason: str, arg: str) -> None:
+    # Decision 14.156: the client's own timeout reads as a server's cut
+    # does, keyed, its one arg the instant the caller's deadline fell
+    # (RFC 3339 in UTC, a trailing Z).
+    err = state.err()
+    assert isinstance(err, GRPCError), err
+    assert err.grpc_code == grpc.StatusCode[status]
+    assert err.code == reason
+    assert set(err.details) == {arg}
+    fell = Timestamp()
+    fell.FromJsonString(err.details[arg])
+    assert err.details[arg].endswith("Z"), err.details[arg]
 
 
 @then("the aggregate now exists with one event")

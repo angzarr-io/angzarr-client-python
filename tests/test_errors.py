@@ -456,3 +456,69 @@ class TestConstructorDefaultsAndPassThrough:
         cover = object()
         err = CommandRejectedError("GUARD_FAILED", cover=cover)
         assert err.cover is cover
+
+
+_DEADLINE_PASSED = "ANGZARR_REASON_DEADLINE_PASSED"
+
+
+class TestTheClientsOwnTimeout:
+    """Decision 14.156: a client keys its own timeout as a server keys a
+    deadline it cuts (DEADLINE_EXCEEDED ANGZARR_REASON_DEADLINE_PASSED, the
+    instant it fell as ``deadline``), so a caller reads one answer whichever
+    clock ended the call, never a bare DEADLINE_EXCEEDED."""
+
+    DEADLINE = "2026-12-12T19:00:00.250Z"
+
+    @staticmethod
+    def _keyed(deadline: str) -> status_pb2.Status:
+        """What a server cutting the call at its deadline answers."""
+        return status_pb2.Status(
+            code=4,
+            message=_DEADLINE_PASSED,
+            details=[_info(_DEADLINE_PASSED, {"deadline": deadline})],
+        )
+
+    def test_a_timeout_with_no_error_info_is_keyed_with_the_callers_deadline(
+        self,
+    ) -> None:
+        # gRPC's own client deadline carries no ErrorInfo: it must read as
+        # the server's keyed answer would, status included.
+        rpc_error = MockRpcError(grpc.StatusCode.DEADLINE_EXCEEDED, "Deadline Exceeded")
+        err = GRPCError(rpc_error, deadline=self.DEADLINE)
+        assert (err.code, err.details) == (
+            _DEADLINE_PASSED,
+            {"deadline": self.DEADLINE},
+        )
+        assert err.grpc_code == grpc.StatusCode.DEADLINE_EXCEEDED
+        assert err.status() == self._keyed(self.DEADLINE)
+        assert err.cause is rpc_error
+
+    def test_a_servers_own_keyed_answer_is_kept(self) -> None:
+        # The server's clock passed first: its key and its deadline are the
+        # answer, never overwritten by the client's.
+        server = self._keyed("2026-12-12T18:59:59Z")
+        rpc_error = MockRpcError(
+            grpc.StatusCode.DEADLINE_EXCEEDED, _DEADLINE_PASSED, _status_trailer(server)
+        )
+        err = GRPCError(rpc_error, deadline=self.DEADLINE)
+        assert err.details == {"deadline": "2026-12-12T18:59:59Z"}
+        assert err.status() == server
+
+    def test_with_no_deadline_of_its_own_the_client_keys_nothing(self) -> None:
+        # A call the caller set no timeout on has no deadline of the
+        # caller's to report: the client invents none.
+        from angzarr_client.error_codes import codes
+
+        err = GRPCError(MockRpcError(grpc.StatusCode.DEADLINE_EXCEEDED, "x"))
+        assert err.code == codes.GRPC_ERROR
+
+    def test_only_a_deadline_exceeded_status_is_a_passed_deadline(self) -> None:
+        # Any other bare status under a call with a timeout is not the
+        # timeout: it stays unkeyed, as it was answered.
+        from angzarr_client.error_codes import codes
+
+        err = GRPCError(
+            MockRpcError(grpc.StatusCode.UNAVAILABLE, "x"), deadline=self.DEADLINE
+        )
+        assert err.code == codes.GRPC_ERROR
+        assert err.status() == status_pb2.Status(code=14, message="x")
