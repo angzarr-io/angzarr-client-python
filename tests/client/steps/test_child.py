@@ -77,7 +77,11 @@ class _World:
 
     def finish(self) -> None:
         """Wait for the child to exit, keeping its exit code, its stdout and
-        its stderr."""
+        its stderr. A stdin the parent already closed is let go first:
+        before Python 3.13, communicate() flushes it, and a closed file
+        cannot be flushed."""
+        if self.proc.stdin is not None and self.proc.stdin.closed:
+            self.proc.stdin = None
         out, err = self.proc.communicate(timeout=DEADLINE)
         self.stdout += out
         self.exit_code = self.proc.returncode
