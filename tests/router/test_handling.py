@@ -329,7 +329,7 @@ def _two_components(world):
 # --- folding what it is given (C-0688; decision 14.40) -------------------------------
 
 
-# --- policies: React and ReactToRefusal ------------------------------------------------
+# --- policies: React and HandleRefusal ------------------------------------------------
 
 
 # --- recorded_at (C-0671; decision 14.37) -----------------------------------------------

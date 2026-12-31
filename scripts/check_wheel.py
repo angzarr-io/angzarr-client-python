@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Prove an installed angzarr-client works without a source checkout: the
-framework protos import, the router accepts a component, and nothing is
-imported from the source tree."""
+framework protos import, the router accepts a component, its annotations are
+offered to type checkers (py.typed), and nothing is imported from the source
+tree."""
 
 from __future__ import annotations
 
@@ -20,6 +21,9 @@ def main() -> int:
     package = pathlib.Path(angzarr_client.__file__).resolve().parent
     if here in package.parents:
         print(f"FAIL: angzarr_client imported from the source tree ({package})")
+        return 1
+    if not (package / "py.typed").is_file():
+        print(f"FAIL: {package} has no py.typed")
         return 1
     router = Router()
     try:

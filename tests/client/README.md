@@ -1,67 +1,20 @@
 # tests/client — Python step defs for unit-client tier
 
-Implements the scenarios in
-[`angzarr-project/features/client/`](../../angzarr-project/features/client/)
-using **pytest-bdd** (not behave — pytest-bdd integrates with the existing
-pytest suite).
+Runs the scenarios of
+[`angzarr-project/features/client/`](../../angzarr-project/features/client/) and
+[`angzarr-project/parity/client/`](../../angzarr-project/parity/client/) with
+pytest-bdd, which reads both from the submodule (`bdd_features_base_dir` in
+`pyproject.toml`): no copies.
 
-## What's here
+- `steps/test_*.py`: one per feature file, each starting with `scenarios(...)`.
+- `steps/_fakes.py`: the test backend, an in-process coordinator, and the
+  recording stub; `steps/_grpc_backend.py`: a real server, for the connection
+  scenarios; `child_order.py`: the child of the child-process scenarios.
+- `conftest.py`: `DIVERGENCES`, where Python does something other than the
+  scenario says.
 
-- `conftest.py` — `World` dataclass + `world` fixture; a few cross-cutting
-  `@then` steps used by multiple feature files
-- `steps/test_*.py` — one per feature file, each starting with
-  `scenarios("<file>.feature")` and defining `@given/@when/@then` steps for
-  that feature
+A scenario that does not run is in `PARKED` (`tests/conftest.py`) with its
+reason, a strict xfail. The spec's own `@parked` parks nothing here.
 
-## Style
-
-Synchronous, direct-state, generic `Order`/`Payment`/`Inventory` domains.
-
-- State is a plain `@dataclass` constructed in `@given` steps
-- Handler classes are defined inline in step fixtures (one-off, per scenario)
-- `Router(...).with_handler(cls, lambda: cls()).build()` is the whole setup
-- Assertions inspect the returned `BusinessResponse` / `SagaResponse` /
-  `PMHandleResponse` / `Projection`
-- No sidecars, no gRPC, no `within N seconds`, no poker types
-
-## Wiring
-
-pytest-bdd's feature lookup is configured in `pyproject.toml`:
-
-```toml
-[tool.pytest.ini_options]
-bdd_features_base_dir = "angzarr-project/features/client"
-```
-
-Each `scenarios("command_handler.feature")` call resolves to
-`angzarr-project/features/client/command_handler.feature`. No symlinks, no
-copies — pytest-bdd reads directly from the git submodule mount.
-
-## Running
-
-```bash
-# From client-python/main/
-
-# Framework-harness cucumber only
-just test-client-unit
-
-# Plain pytest (router internals, helpers, errors)
-just test-pytest
-
-# Both
-just test
-```
-
-## Adding a scenario
-
-1. **First**: add the scenario in
-   [`angzarr-project/features/client/<file>.feature`](../../angzarr-project/features/client/),
-   allocate the next `@C-NNNN` ID (see [the tier README](../../angzarr-project/features/client/README.md))
-2. Land the angzarr-project PR
-3. Bump the submodule pointer here (`git -C angzarr-project checkout <sha>`)
-4. Add step defs in the matching `steps/test_<file>.py`
-5. Verify: `just test-client-unit`
-
-Between steps 2 and 4, `just test-client-unit` reports the new scenario as
-missing step definitions — this is by design (see the three-tier model's
-[root README](../../angzarr-project/features/README.md)).
+A new scenario is added in angzarr-project first; its steps are written here
+when the submodule moves to it.

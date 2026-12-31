@@ -110,8 +110,8 @@ class UpcasterDispatch:
 
     def answer(self, request: cpb.UpcastRequest) -> cpb.UpcastResponse | None:
         """One payload of ``UpcasterService.Upcast`` in its current shape. A
-        failing rule raises, and ends the stream. None for an event that is none of the
-        aggregate's (a framework meta-event), which is never upcast."""
+        failing rule raises, and ends the stream. None for an event that is none
+        of the aggregate's (a framework meta-event), which is never upcast."""
         if request.WhichOneof("input") == "lone_payload":
             readable(request.serialization, request.lone_payload.type_url)
             return cpb.UpcastResponse(

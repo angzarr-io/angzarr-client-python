@@ -91,6 +91,7 @@ path = "hatch_build.py"
 # and the spec protos at their pinned revision.
 include = [
     "angzarr_client/**/*.py",
+    "angzarr_client/py.typed",
     "angzarr_client/locales/",
     "hatch_build.py",
     "scripts/",
