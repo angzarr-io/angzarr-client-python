@@ -27,6 +27,7 @@ from angzarr_client.router import (
     PolicyDispatch,
     ProjectorDispatch,
     Rebuilder,
+    RecordCall,
     pack,
 )
 
@@ -99,6 +100,21 @@ def _snapshot(sequence: int) -> handler_pb2.HandleRequest:
 )
 def test_a_call_that_is_not_whole_decides_nothing(parts):
     err = _failure(HandleCall.gathered, parts)
+    assert (err.code, err.grpc) == ("CALL_NOT_WHOLE", GrpcCode.INVALID_ARGUMENT)
+
+
+@pytest.mark.parametrize(
+    ("call", "bare"),
+    [
+        (HandleCall, handler_pb2.HandleRequest(command={})),
+        (RecordCall, handler_pb2.RecordRequest(fact={})),
+    ],
+    ids=["command", "fact"],
+)
+def test_an_input_part_without_its_book_is_no_whole_call(call, bare):
+    # Taken as a book of nothing it is a type nobody handles: the sender would
+    # look for a handler, not for what it left out.
+    err = _failure(call.gathered, [bare])
     assert (err.code, err.grpc) == ("CALL_NOT_WHOLE", GrpcCode.INVALID_ARGUMENT)
 
 

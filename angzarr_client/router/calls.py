@@ -82,7 +82,7 @@ class HandleCall:
             if part == "window":
                 window._follow(request.window)
             elif part == "command" and _last(parts):
-                book = request.command.command
+                book = _book(request.command, "command")
                 history.cover = field_of(book, "cover")
                 at = field_of(request.command, "recorded_at")
                 return cls(book, history, window.pages, at)
@@ -109,11 +109,19 @@ class RecordCall:
         for request in parts:
             part = request.WhichOneof("part")
             if part == "fact" and _last(parts):
-                book = request.fact.fact
+                book = _book(request.fact, "fact")
                 history.cover = field_of(book, "cover")
                 return cls(book, history, field_of(request.fact, "recorded_at"))
             _gather(history, request, part, allowed=True)
         raise _not_whole()
+
+
+def _book(part, name: str):
+    """The book ``name`` of the call's last part, which is nothing without."""
+    book = field_of(part, name)
+    if book is None:
+        raise _not_whole()
+    return book
 
 
 def _last(parts: Iterator) -> bool:
