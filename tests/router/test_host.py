@@ -39,6 +39,7 @@ from angzarr.readiness import LIVENESS_SERVICE, READINESS_SERVICE
 from angzarr.router import (
     CodedError,
     GrpcCode,
+    ProjectorDispatch,
     Router,
     UpcasterDispatch,
     pack,
@@ -259,6 +260,22 @@ def test_a_message_has_no_size_limit(started):
     started(host)
     with grpc.insecure_channel(host.address, options) as channel:
         assert len(fx.send(channel, parts).accepted.events) == 1
+
+
+def test_an_event_of_10_mib_comes_in_and_goes_out(started):
+    payload = any_pb2.Any(type_url="/test.Large", value=bytes(10 << 20))
+    page = fx.event_page(0, payload)
+    table = ProjectorDispatch("p", dict).finish(lambda _p, book: book.pages[0].event)
+    host = ComponentHost(Router()).add_projector(*described(table))
+    started(host)
+    options = [
+        ("grpc.max_send_message_length", -1),
+        ("grpc.max_receive_message_length", -1),
+    ]
+    parts = fx.project_parts(fx.cover_of("counter", "c-1"), [page])
+    with grpc.insecure_channel(host.address, options) as channel:
+        (answer,) = fx.send(channel, parts, timeout=20)
+    assert list(answer.publish) == [payload]
 
 
 def test_a_ping_every_45_seconds_is_permitted(monkeypatch):

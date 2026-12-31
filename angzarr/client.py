@@ -93,7 +93,13 @@ def resolve_ch_endpoint(
 # that just failed would inherit the failed connection's reconnect backoff
 # and fail fast while the server is up again: a new connection must be
 # independent of a failed one (parity/client/connection.feature).
-_CHANNEL_OPTIONS = (("grpc.use_local_subchannel_pool", 1),)
+# A message has no size limit, as at the host: gRPC's own of 4 MiB would refuse
+# the history of a long stream.
+_CHANNEL_OPTIONS = (
+    ("grpc.use_local_subchannel_pool", 1),
+    ("grpc.max_send_message_length", -1),
+    ("grpc.max_receive_message_length", -1),
+)
 
 
 def _create_channel(endpoint: str) -> grpc.Channel:
