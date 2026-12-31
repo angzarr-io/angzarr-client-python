@@ -11,12 +11,14 @@ from uuid import UUID as PyUUID
 import grpc
 from google.protobuf.timestamp_pb2 import Timestamp
 
-from ._args import _as_uuid
-from .errors import GRPCError, TransportError
-from .helpers import correlated_metadata, uuid_to_proto
+from ._ids import id_parts, marked_fact_id
+from .error_codes import codes
+from .errors import GRPCError, InvalidArgumentError, TransportError
+from .helpers import correlated_metadata, type_name_from_url, uuid_to_proto
 from .retry import RetryPolicy, default_retry_policy
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from typing import Self
 
     from .builder import CommandBuilder, QueryBuilder
@@ -27,8 +29,6 @@ from ._pb import (
     CommandHandlerCoordinatorServiceStub,
     CommandResult,
     CommandSyncResult,
-    CorrelationQuery,
-    Cover,
     EventBook,
     EventQueryServiceStub,
     HandleSyncRequest,
@@ -36,6 +36,7 @@ from ._pb import (
     Query,
     RecordSyncRequest,
     ReferenceBook,
+    StreamHead,
 )
 
 
@@ -175,6 +176,27 @@ def _invoke(rpc, request, *, timeout: float | None, metadata, stream: bool = Fal
         raise
 
 
+def _with_id(fact: ReferenceBook) -> ReferenceBook:
+    """``fact`` as it is sent: with the ``fact_id`` made from its marked parts
+    when it is external and names no id of its own, refused when its type marks
+    none. With none of its marked parts set it is sent without an id, which the
+    coordinator refuses."""
+    page = fact.page
+    if not page.HasField("external") or page.external.external_id:
+        return fact
+    if page.HasField("fact_id"):
+        return fact
+    if not id_parts(type_name_from_url(page.payload.type_url)):
+        raise InvalidArgumentError(codes.FACT_ID_MISSING)
+    made = marked_fact_id(fact.cover, page.payload)
+    if made is None:
+        return fact
+    sent = ReferenceBook()
+    sent.CopyFrom(fact)
+    sent.page.fact_id.CopyFrom(uuid_to_proto(made))
+    return sent
+
+
 class QueryClient:
     """Client for the EventQueryService."""
 
@@ -231,13 +253,8 @@ class QueryClient:
         Args:
             query: The query specification.
             timeout: Optional per-call deadline in seconds.
-
-        Audit #69 stage (b): attaches ``x-correlation-id`` metadata from
-        ``query.correlation_id`` so OTel exporters / mesh sidecars
-        can filter on it without decoding the body. Send-only.
         """
-        md = correlated_metadata(query.correlation_id)
-        return _invoke(self._stub.GetEventBook, query, timeout=timeout, metadata=md)
+        return _invoke(self._stub.GetEventBook, query, timeout=timeout, metadata=[])
 
     def get_events(self, query: Query, timeout: float | None = None) -> list[EventBook]:
         """Retrieve all EventBooks matching the query.
@@ -246,42 +263,16 @@ class QueryClient:
             query: The query specification.
             timeout: Optional per-call deadline in seconds.
         """
-        md = correlated_metadata(query.correlation_id)
         return _invoke(
-            self._stub.GetEvents, query, timeout=timeout, metadata=md, stream=True
-        )
-
-    def get_correlated_events(
-        self, correlation_id: PyUUID | str, timeout: float | None = None
-    ) -> list[EventBook]:
-        """Every event of one correlation, across all domains
-        (EventQueryService.GetCorrelatedEvents): one EventBook per stream
-        holding that stream's correlated pages, in sequence order. A
-        correlation with no events answers an empty list.
-
-        Args:
-            correlation_id: The correlation, as a UUID or its text form.
-            timeout: Optional per-call deadline in seconds.
-        """
-        request = CorrelationQuery()
-        request.correlation_id.CopyFrom(
-            uuid_to_proto(_as_uuid(correlation_id, "correlation_id"))
-        )
-        md = correlated_metadata(request.correlation_id)
-        return _invoke(
-            self._stub.GetCorrelatedEvents,
-            request,
-            timeout=timeout,
-            metadata=md,
-            stream=True,
+            self._stub.GetEvents, query, timeout=timeout, metadata=[], stream=True
         )
 
     def list_streams(
         self, aggregate: str | None = None, timeout: float | None = None
-    ) -> list[Cover]:
+    ) -> list[StreamHead]:
         """Every stream, or only ``aggregate``'s
-        (EventQueryService.ListStreams): one Cover (aggregate, edition,
-        root) per stream, in the store's order. A caller not allowed to
+        (EventQueryService.ListStreams): its Cover and the sequence of its
+        last event for each, in the store's order. A caller not allowed to
         list is refused PERMISSION_DENIED (:class:`GRPCError`), never
         answered an empty list.
 
@@ -300,12 +291,6 @@ class QueryClient:
         from .builder import QueryBuilder
 
         return QueryBuilder(self, domain, root)
-
-    def query_domain(self, domain: str) -> QueryBuilder:
-        """Start building a query by domain only (use with by_correlation_id)."""
-        from .builder import QueryBuilder
-
-        return QueryBuilder(self, domain)
 
     def close(self) -> None:
         """Close the underlying channel if this client owns it."""
@@ -388,27 +373,21 @@ class CommandHandlerClient:
         md = correlated_metadata(command.page.correlation_id)
         return _invoke(self._stub.Handle, command, timeout=timeout, metadata=md)
 
-    def handle_async(self, command: CommandBook, timeout: float | None = None) -> None:
-        """Send a command without waiting for its decision
-        (CommandHandlerCoordinatorService.HandleAsync, ASYNC): the coordinator
-        validates it, assigns its ids and enqueues it. A malformed command
-        raises :class:`GRPCError`; a later rejection has no caller to
-        answer, so follow the command's correlation id for its outcome."""
-        md = correlated_metadata(command.page.correlation_id)
-        _invoke(self._stub.HandleAsync, command, timeout=timeout, metadata=md)
-
     def handle_sync(
         self,
         command: CommandBook,
         timeout: float | None = None,
-        projectors: tuple[str, ...] = (),
+        *,
+        handlers: Sequence[str],
     ) -> CommandSyncResult:
-        """Send a command and wait for its decision and the synchronous
-        projectors named in ``projectors``
-        (CommandHandlerCoordinatorService.HandleSync, SIMPLE): accepted,
-        carrying the persisted events and the projections, or refused."""
+        """Send a command and wait for its decision, then for the event
+        handlers named in ``handlers``
+        (CommandHandlerCoordinatorService.HandleSync): accepted, carrying the
+        persisted events and each named handler's result, or refused. The
+        coordinator refuses a call that names no handler (use
+        :meth:`handle`)."""
         md = correlated_metadata(command.page.correlation_id)
-        request = HandleSyncRequest(command=command, projectors=list(projectors))
+        request = HandleSyncRequest(command=command, handlers=handlers)
         return _invoke(self._stub.HandleSync, request, timeout=timeout, metadata=md)
 
     def record(self, fact: ReferenceBook, timeout: float | None = None) -> Accepted:
@@ -416,6 +395,14 @@ class CommandHandlerClient:
         a fact is always accepted, so the answer is its events and what the
         coordinator did with this delivery of it (new, or a duplicate of a
         fact id already recorded); a failure raises :class:`GRPCError`.
+
+        An external fact is known by the id its source gave it
+        (``FactOrigin.external_id``) or by its ``fact_id``. One that names
+        neither is known by the fields its type marks ``(id_part)``, from
+        which the client makes the ``fact_id`` it sends; a type that marks
+        none is refused here (:class:`InvalidArgumentError`,
+        ``FACT_ID_MISSING``) and nothing is sent. The caller's book is left
+        as it is.
 
         Args:
             fact: The fact and the stream it is for.
@@ -425,19 +412,20 @@ class CommandHandlerClient:
         ``fact.page.correlation_id``.
         """
         md = correlated_metadata(fact.page.correlation_id)
-        return _invoke(self._stub.Record, fact, timeout=timeout, metadata=md)
+        return _invoke(self._stub.Record, _with_id(fact), timeout=timeout, metadata=md)
 
     def record_sync(
         self,
         fact: ReferenceBook,
         timeout: float | None = None,
-        projectors: tuple[str, ...] = (),
+        *,
+        handlers: Sequence[str],
     ) -> AcceptedSync:
-        """Record one fact and wait for the synchronous projectors named in
-        ``projectors`` (CommandHandlerCoordinatorService.RecordSync): as
-        :meth:`record`, with one projection per projector named."""
+        """Record one fact and wait for the event handlers named in
+        ``handlers`` (CommandHandlerCoordinatorService.RecordSync): as
+        :meth:`record`, with each named handler's result."""
         md = correlated_metadata(fact.page.correlation_id)
-        request = RecordSyncRequest(fact=fact, projectors=list(projectors))
+        request = RecordSyncRequest(fact=_with_id(fact), handlers=handlers)
         return _invoke(self._stub.RecordSync, request, timeout=timeout, metadata=md)
 
     def command(self, domain: str, root: PyUUID) -> CommandBuilder:
@@ -565,17 +553,18 @@ class DomainClient:
         :meth:`CommandHandlerClient.handle`)."""
         return self.command_handler.handle(command, timeout=timeout)
 
-    def execute_async(self, command: CommandBook, timeout: float | None = None) -> None:
-        """Send a command without waiting for its decision (see
-        :meth:`CommandHandlerClient.handle_async`)."""
-        self.command_handler.handle_async(command, timeout=timeout)
-
     def execute_sync(
-        self, command: CommandBook, timeout: float | None = None
+        self,
+        command: CommandBook,
+        timeout: float | None = None,
+        *,
+        handlers: Sequence[str],
     ) -> CommandSyncResult:
-        """Send a command and wait for its decision and the synchronous
-        projectors (see :meth:`CommandHandlerClient.handle_sync`)."""
-        return self.command_handler.handle_sync(command, timeout=timeout)
+        """Send a command and wait for its decision and the event handlers
+        named (see :meth:`CommandHandlerClient.handle_sync`)."""
+        return self.command_handler.handle_sync(
+            command, timeout=timeout, handlers=handlers
+        )
 
     def record(self, fact: ReferenceBook, timeout: float | None = None) -> Accepted:
         """Record one fact (see :meth:`CommandHandlerClient.record`)."""
@@ -585,17 +574,18 @@ class DomainClient:
         self,
         fact: ReferenceBook,
         timeout: float | None = None,
-        projectors: tuple[str, ...] = (),
+        *,
+        handlers: Sequence[str],
     ) -> AcceptedSync:
-        """Record one fact and wait for the synchronous projectors (see
+        """Record one fact and wait for the event handlers named (see
         :meth:`CommandHandlerClient.record_sync`)."""
         return self.command_handler.record_sync(
-            fact, timeout=timeout, projectors=projectors
+            fact, timeout=timeout, handlers=handlers
         )
 
     def list_streams(
         self, aggregate: str | None = None, timeout: float | None = None
-    ) -> list[Cover]:
+    ) -> list[StreamHead]:
         """Every stream, or only ``aggregate``'s (see
         :meth:`QueryClient.list_streams`)."""
         return self.query.list_streams(aggregate, timeout=timeout)
@@ -615,13 +605,6 @@ class DomainClient:
         ``DomainClient::get_events``.
         """
         return self.query.get_events(query, timeout=timeout)
-
-    def get_correlated_events(
-        self, correlation_id: PyUUID | str, timeout: float | None = None
-    ) -> list[EventBook]:
-        """Every event of one correlation, across all domains (see
-        :meth:`QueryClient.get_correlated_events`)."""
-        return self.query.get_correlated_events(correlation_id, timeout=timeout)
 
     def close(self) -> None:
         """Close the underlying channel if this client owns it."""

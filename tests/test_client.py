@@ -91,7 +91,7 @@ class TestQueryClient:
         channel = self._mock_channel()
         client = QueryClient(channel)
         expected_book = EventBook()
-        expected_book.next_sequence.sequence = 42
+        expected_book.cover.aggregate = "orders"
         client._stub.GetEventBook = Mock(return_value=expected_book)
 
         query = Query()
@@ -100,7 +100,7 @@ class TestQueryClient:
         client._stub.GetEventBook.assert_called_once_with(
             query, timeout=None, metadata=[]
         )
-        assert result.next_sequence.sequence == 42
+        assert result.cover.aggregate == "orders"
 
     def test_get_event_book_raises_grpc_error(self) -> None:
         """get_event_book raises GRPCError on RpcError."""
@@ -119,17 +119,17 @@ class TestQueryClient:
         channel = self._mock_channel()
         client = QueryClient(channel)
         book1 = EventBook()
-        book1.next_sequence.sequence = 1
+        book1.cover.aggregate = "a1"
         book2 = EventBook()
-        book2.next_sequence.sequence = 2
+        book2.cover.aggregate = "a2"
         client._stub.GetEvents = Mock(return_value=[book1, book2])
 
         query = Query()
         result = client.get_events(query)
 
         assert len(result) == 2
-        assert result[0].next_sequence.sequence == 1
-        assert result[1].next_sequence.sequence == 2
+        assert result[0].cover.aggregate == "a1"
+        assert result[1].cover.aggregate == "a2"
 
     def test_get_events_raises_grpc_error(self) -> None:
         """get_events raises GRPCError on RpcError."""
@@ -301,13 +301,13 @@ class TestDomainClient:
         channel = self._mock_channel()
         client = DomainClient(channel)
         expected_resp = CommandResult()
-        expected_resp.accepted.events.next_sequence.sequence = 10
+        expected_resp.accepted.events.cover.aggregate = "orders"
         client.command_handler._stub.Handle = Mock(return_value=expected_resp)
 
         cmd = CommandBook()
         result = client.execute(cmd)
 
-        assert result.accepted.events.next_sequence.sequence == 10
+        assert result.accepted.events.cover.aggregate == "orders"
 
     def test_close_closes_channel(self) -> None:
         """close closes the underlying channel."""
@@ -318,10 +318,9 @@ class TestDomainClient:
 
 
 class TestCorrelationIdMetadataPropagation:
-    """Audit #69 stage (b): every outbound RPC method attaches
-    ``x-correlation-id`` metadata sourced from the request's canonical
-    correlation field (``Query.correlation_id``,
-    ``CommandPage.correlation_id``), in its UUID text form.
+    """Audit #69 stage (b): a call that sends a command or a fact
+    attaches ``x-correlation-id`` metadata sourced from its page's
+    ``correlation_id``, in its UUID text form.
 
     Send-only — receivers don't read it. The header is for OTel
     exporters / mesh sidecars / external observability filtering.
@@ -338,24 +337,6 @@ class TestCorrelationIdMetadataPropagation:
         """Pull the ``metadata`` kwarg from the most recent call."""
         return mock_call.call_args.kwargs["metadata"]
 
-    def test_query_client_get_event_book_attaches_metadata(self) -> None:
-        client = QueryClient(self._channel())
-        client._stub.GetEventBook = Mock(return_value=EventBook())
-
-        query = Query(correlation_id=uuid_to_proto(UUID(TRACE)))
-        client.get_event_book(query)
-        assert (self.HEADER, TRACE) in self._captured_metadata(
-            client._stub.GetEventBook
-        )
-
-    def test_query_client_get_events_attaches_metadata(self) -> None:
-        client = QueryClient(self._channel())
-        client._stub.GetEvents = Mock(return_value=iter([]))
-
-        query = Query(correlation_id=uuid_to_proto(UUID(TRACE)))
-        client.get_events(query)
-        assert (self.HEADER, TRACE) in self._captured_metadata(client._stub.GetEvents)
-
     def test_command_handler_handle_attaches_metadata(self) -> None:
         client = CommandHandlerClient(self._channel())
         client._stub.Handle = Mock(return_value=CommandResult())
@@ -367,10 +348,10 @@ class TestCorrelationIdMetadataPropagation:
     def test_empty_correlation_id_skips_header(self) -> None:
         # The header is omitted entirely (not sent as a blank value)
         # when correlation_id is empty / unset on the canonical field.
-        client = QueryClient(self._channel())
-        client._stub.GetEventBook = Mock(return_value=EventBook())
-        client.get_event_book(Query())  # default-constructed, no cover
-        md = self._captured_metadata(client._stub.GetEventBook)
+        client = CommandHandlerClient(self._channel())
+        client._stub.Handle = Mock(return_value=CommandResult())
+        client.handle(CommandBook())
+        md = self._captured_metadata(client._stub.Handle)
         assert all(k != self.HEADER for k, _ in md)
 
 

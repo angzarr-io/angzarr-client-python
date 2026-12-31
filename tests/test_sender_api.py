@@ -1,12 +1,11 @@
 """Command senders: a client's Handling (its expected sequence only;
 decision 14.92) on the built command, and the command mode chosen by which method sends it — one
 per CommandHandlerCoordinatorService RPC (command_handler.proto, the
-command_modes region; aggregate_client.feature C-0197, C-0198):
+command_modes region):
 
-- ``handle_async`` / ``execute_async``: ASYNC, fire and forget (None);
-- ``handle`` / ``execute``: DECISION, the decision (CommandResult);
-- ``handle_sync`` / ``execute_sync``: SIMPLE, the decision plus the
-  synchronous projectors' results (CommandSyncResult's projections).
+- ``handle`` / ``execute``: the decision (CommandResult);
+- ``handle_sync`` / ``execute_sync``: the decision, then the result of each
+  event handler that the caller names (CommandSyncResult).
 """
 
 from __future__ import annotations
@@ -31,19 +30,15 @@ class _Coordinator:
 
     def _answer(self, rpc: str, book, **_kw):
         self.calls.append((rpc, book))
-        if rpc == "HandleAsync":
-            return None
         if rpc == "HandleSync":
             response = command_handler_pb2.CommandSyncResult()
-            response.accepted.projections.add(projector="orders-view")
+            for name in book.handlers:
+                response.accepted.results.add(handler=name)
             return response
         return command_handler_pb2.CommandResult()
 
     def Handle(self, book, **kw):
         return self._answer("Handle", book, **kw)
-
-    def HandleAsync(self, book, **kw):
-        return self._answer("HandleAsync", book, **kw)
 
     def HandleSync(self, book, **kw):
         return self._answer("HandleSync", book, **kw)
@@ -64,17 +59,12 @@ def _book() -> types_pb2.CommandBook:
 # --- command modes: one method per RPC ---
 
 
-def test_c0197_a_fire_and_forget_command_returns_before_the_decision():
+def test_waiting_for_handlers_returns_the_result_of_each_one_named():
     client, coordinator = _client()
-    assert client.handle_async(_book()) is None
-    assert [rpc for rpc, _ in coordinator.calls] == ["HandleAsync"]
-
-
-def test_c0198_waiting_for_projectors_returns_their_projections():
-    client, coordinator = _client()
-    response = client.handle_sync(_book())
-    assert [rpc for rpc, _ in coordinator.calls] == ["HandleSync"]
-    assert [p.projector for p in response.accepted.projections] == ["orders-view"]
+    response = client.handle_sync(_book(), handlers=["orders-view"])
+    [(rpc, request)] = coordinator.calls
+    assert (rpc, request.command) == ("HandleSync", _book())
+    assert [r.handler for r in response.accepted.results] == ["orders-view"]
 
 
 def test_handle_waits_for_the_decision():
@@ -86,6 +76,7 @@ def test_handle_waits_for_the_decision():
 def _builder(client):
     return (
         client.command("orders", _ROOT)
+        .with_id(_ROOT)
         .with_type_url("/orders.v1.AddItem")
         .with_payload(b"")
     )
@@ -93,21 +84,16 @@ def _builder(client):
 
 def test_the_builder_executes_in_each_mode():
     client, coordinator = _client()
-    assert _builder(client).execute_async() is None
     _builder(client).execute()
-    sync = _builder(client).execute_sync()
-    assert [rpc for rpc, _ in coordinator.calls] == [
-        "HandleAsync",
-        "Handle",
-        "HandleSync",
-    ]
-    assert [p.projector for p in sync.accepted.projections] == ["orders-view"]
+    sync = _builder(client).execute_sync(["orders-view"])
+    assert [rpc for rpc, _ in coordinator.calls] == ["Handle", "HandleSync"]
+    assert [r.handler for r in sync.accepted.results] == ["orders-view"]
 
 
 def test_every_mode_carries_the_correlation_header():
     client, coordinator = _client()
     seen = []
-    for rpc in ("Handle", "HandleAsync", "HandleSync"):
+    for rpc in ("Handle", "HandleSync"):
         original = getattr(coordinator, rpc)
 
         def record(book, original=original, **kw):
@@ -117,9 +103,8 @@ def test_every_mode_carries_the_correlation_header():
         setattr(coordinator, rpc, record)
     book = _builder(client).with_correlation_id(_ROOT).build()
     client.handle(book)
-    client.handle_async(book)
-    client.handle_sync(book)
-    assert len(seen) == 3
+    client.handle_sync(book, handlers=["orders-view"])
+    assert len(seen) == 2
     assert all(md.get("x-correlation-id") for md in seen)
 
 
@@ -132,6 +117,7 @@ def test_the_builder_sets_the_expected_sequence_on_a_clients_handling():
     client, _ = _client()
     book = (
         client.command("orders", _ROOT)
+        .with_id(_ROOT)
         .with_type_url("/orders.v1.AddItem")
         .with_payload(b"")
         .with_expected_sequence(3)
@@ -147,6 +133,7 @@ def test_an_expected_sequence_of_zero_is_sent_as_set():
     client, _ = _client()
     book = (
         client.command("orders", _ROOT)
+        .with_id(_ROOT)
         .with_type_url("/orders.v1.AddItem")
         .with_payload(b"")
         .with_expected_sequence(0)
@@ -162,6 +149,7 @@ def test_a_command_built_without_handling_leaves_it_to_the_coordinator():
     client, _ = _client()
     book = (
         client.command("orders", _ROOT)
+        .with_id(_ROOT)
         .with_type_url("/orders.v1.AddItem")
         .with_payload(b"")
         .build()
@@ -176,12 +164,7 @@ def test_the_domain_client_sends_in_each_mode():
     client, coordinator = _client()
     domain = DomainClient.__new__(DomainClient)
     domain.command_handler = client
-    assert domain.execute_async(_book()) is None
     domain.execute(_book())
-    sync = domain.execute_sync(_book())
-    assert [rpc for rpc, _ in coordinator.calls] == [
-        "HandleAsync",
-        "Handle",
-        "HandleSync",
-    ]
-    assert [p.projector for p in sync.accepted.projections] == ["orders-view"]
+    sync = domain.execute_sync(_book(), handlers=["orders-view"])
+    assert [rpc for rpc, _ in coordinator.calls] == ["Handle", "HandleSync"]
+    assert [r.handler for r in sync.accepted.results] == ["orders-view"]

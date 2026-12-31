@@ -41,13 +41,9 @@ def test_concurrent_dispatches_isolate_state():
     def counts_seen(prior_n: int) -> list[int]:
         """The count the handler saw on each of this thread's dispatches,
         every one over a history of ``prior_n`` increases."""
-        prior = fx.prior_history(prior_n)
         seen = []
         for _ in range(_ITERATIONS):
-            request = fx.increase_command(1)
-            if prior is not None:
-                request.history.CopyFrom(prior)
-            answer = router.dispatch_handle(request)
+            answer = fx.dispatch(router, fx.increase_command(1, prior_n))
             event = answer.accepted.events[0]
             seen.append(counter_pb2.CounterState.FromString(event.value).count)
         return seen

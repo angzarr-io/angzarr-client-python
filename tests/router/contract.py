@@ -4,8 +4,9 @@ registration API by hand, and the deliveries a coordinator would build:
 the Python twin of angzarr-router-conformance's ``src/lib.rs``.
 
 The CounterAggregate, ledger, order policy and projectors are over
-``counter.proto``; the order aggregate, the fulfillment process manager and
-the order-fulfillment policy over ``order.proto``. Each records what its
+``counter.proto``; the order aggregate and the order-fulfillment policy over
+``order.proto``. A delivery is the list of messages its stream would carry, and
+:func:`dispatch` hands it over as the host does. Each records what its
 business code saw in a list the steps hand it, so the steps can assert the
 evidence the router hands it. None of this is router code.
 """
@@ -22,22 +23,27 @@ from angzarr_client.proto.io.angzarr.component.v1 import (
     command_handler_pb2 as handler_pb2,
 )
 from angzarr_client.proto.io.angzarr.component.v1 import (
+    command_handler_pb2_grpc,
     policy_pb2,
-    process_manager_pb2,
+    policy_pb2_grpc,
     projector_pb2,
+    projector_pb2_grpc,
+    upcaster_pb2,
+    upcaster_pb2_grpc,
 )
 from angzarr_client.proto.io.angzarr.v1 import types_pb2
 from angzarr_client.router import (
     AggregateDispatch,
     Bug,
     CommandContext,
+    Delivery,
     Emit,
+    HandleCall,
     PageContext,
     PolicyDispatch,
-    ProcessManagerDispatch,
     ProjectorDispatch,
-    Reaction,
     Rebuilder,
+    RecordCall,
     Refused,
     RetryableBug,
     UnclassifiedError,
@@ -101,6 +107,11 @@ def seq(sequence: int) -> types_pb2.Sequence:
     return types_pb2.Sequence(sequence=sequence)
 
 
+def event_pages(event, sequences) -> list[types_pb2.EventPage]:
+    """A page holding ``event`` at each of ``sequences``."""
+    return [event_page(sequence, pack(event)) for sequence in sequences]
+
+
 def event_page(sequence: int, event: any_pb2.Any) -> types_pb2.EventPage:
     """A page whose body is the aggregate event ``event``."""
     return types_pb2.EventPage(event=event, sequence=seq(sequence))
@@ -121,6 +132,114 @@ def fact_page(payload: any_pb2.Any, external_id: str) -> types_pb2.FactPage:
     return page
 
 
+# ---------------------------------------------------------------------------
+# A delivery: the messages of one stream of the component contract
+# ---------------------------------------------------------------------------
+
+
+def _history_parts(request, pages, snapshot) -> list:
+    parts = [request(event=page) for page in pages]
+    return parts if snapshot is None else [request(snapshot=snapshot), *parts]
+
+
+def handle_parts(book, pages=(), snapshot=None, window=(), at=None) -> list:
+    """``Handle``'s messages for the command ``book``: its history (the
+    ``snapshot``, then ``pages``), its ``window``, then the command, accepted
+    ``at``."""
+    last = handler_pb2.HandleRequest()
+    last.command.command.CopyFrom(book)
+    if at is not None:
+        last.command.recorded_at.CopyFrom(at)
+    return [
+        *_history_parts(handler_pb2.HandleRequest, pages, snapshot),
+        *(handler_pb2.HandleRequest(window=page) for page in window),
+        last,
+    ]
+
+
+def record_parts(book, pages=(), snapshot=None, at=None) -> list:
+    """``Record``'s messages for the fact ``book``, as :func:`handle_parts`."""
+    last = handler_pb2.RecordRequest()
+    last.fact.fact.CopyFrom(book)
+    if at is not None:
+        last.fact.recorded_at.CopyFrom(at)
+    return [*_history_parts(handler_pb2.RecordRequest, pages, snapshot), last]
+
+
+def react_parts(cover, pages) -> list[policy_pb2.ReactRequest]:
+    """``React``'s messages for the events ``pages`` of the stream ``cover``."""
+    return [
+        policy_pb2.ReactRequest(cover=cover),
+        *(policy_pb2.ReactRequest(event=page) for page in pages),
+    ]
+
+
+def project_parts(cover, pages) -> list[projector_pb2.ProjectRequest]:
+    """``Project``'s messages for the events ``pages`` of the stream
+    ``cover``."""
+    return [
+        projector_pb2.ProjectRequest(cover=cover),
+        *(projector_pb2.ProjectRequest(event=page) for page in pages),
+    ]
+
+
+def _each(answer, parts) -> list:
+    delivery = Delivery()
+    events = [delivery.take(part) for part in parts]
+    return [answer(event) for event in events if event is not None]
+
+
+def dispatch(target, parts):
+    """Hand ``parts``, one stream's messages, to ``target`` (a router or one
+    component's dispatch table) as the host does: a command's or a fact's
+    answer, or a policy's or a projector's answer to each event."""
+    prefix = "dispatch_" if hasattr(target, "component") else ""
+    if isinstance(parts[-1], handler_pb2.HandleRequest):
+        return getattr(target, f"{prefix}handle")(HandleCall.gathered(parts))
+    if isinstance(parts[-1], handler_pb2.RecordRequest):
+        return getattr(target, f"{prefix}record")(RecordCall.gathered(parts))
+    word = "react" if isinstance(parts[-1], policy_pb2.ReactRequest) else "project"
+    return _each(getattr(target, prefix + word), parts)
+
+
+_STUBS = {
+    handler_pb2.HandleRequest: (
+        command_handler_pb2_grpc.CommandHandlerServiceStub,
+        "Handle",
+    ),
+    handler_pb2.RecordRequest: (
+        command_handler_pb2_grpc.CommandHandlerServiceStub,
+        "Record",
+    ),
+    policy_pb2.ReactRequest: (policy_pb2_grpc.PolicyServiceStub, "React"),
+    projector_pb2.ProjectRequest: (projector_pb2_grpc.ProjectorServiceStub, "Project"),
+    types_pb2.RefusedCommand: (policy_pb2_grpc.PolicyServiceStub, "HandleRefusal"),
+    upcaster_pb2.UpcastRequest: (upcaster_pb2_grpc.UpcasterServiceStub, "Upcast"),
+}
+
+
+def rpc(channel, parts):
+    """The method of ``channel``'s component that takes ``parts``."""
+    stub, method = _STUBS[type(parts[-1])]
+    return getattr(stub(channel), method)
+
+
+def send(channel, parts, timeout=5):
+    """Call ``channel``'s component with ``parts``, one stream's messages, as
+    its coordinator does: the answer, or the list of them where the component
+    answers each message."""
+    answer = rpc(channel, parts)(iter(parts), timeout=timeout)
+    return answer if hasattr(answer, "DESCRIPTOR") else list(answer)
+
+
+def input_book(parts):
+    """The command's or the fact's book in ``parts``, to alter in place."""
+    last = parts[-1]
+    return (
+        last.command.command if last.WhichOneof("part") == "command" else last.fact.fact
+    )
+
+
 def accepted_of(answer) -> handler_pb2.Accepted | None:
     """A Handle or Record answer's accepted arm, None when it has none."""
     if answer is None or not answer.HasField("accepted"):
@@ -136,7 +255,7 @@ def refused_of(answer) -> any_pb2.Any | None:
 
 
 # ---------------------------------------------------------------------------
-# counter_dispatch.feature: the CounterAggregate
+# The CounterAggregate (FIXTURE.md)
 # ---------------------------------------------------------------------------
 
 
@@ -179,86 +298,82 @@ def counter_aggregate(observed: list[Observed]) -> AggregateDispatch:
     )
 
 
-def increase_command(n: int) -> handler_pb2.HandleRequest:
-    """The IncreaseBy skeleton with the scenario's ``n`` set by field."""
-    request = txtpb("command_increase.txtpb", handler_pb2.HandleRequest())
-    payload = request.command.page.payload
+def increase_command(n: int, prior: int = 0) -> list:
+    """The IncreaseBy skeleton with the scenario's ``n`` set by field, over
+    ``prior`` earlier increases."""
+    parts = [*prior_history(prior), txtpb("command_increase.txtpb", _request())]
+    payload = input_book(parts).page.payload
     inner = counter_pb2.IncreaseBy.FromString(payload.value)
     inner.n = n
     payload.value = inner.SerializeToString()
-    return request
+    return parts
 
 
-def failhard_command() -> handler_pb2.HandleRequest:
-    return txtpb("command_failhard.txtpb", handler_pb2.HandleRequest())
+def _request() -> handler_pb2.HandleRequest:
+    return handler_pb2.HandleRequest()
 
 
-def unhandled_command() -> handler_pb2.HandleRequest:
-    return txtpb("command_unhandled.txtpb", handler_pb2.HandleRequest())
+def failhard_command() -> list:
+    return [txtpb("command_failhard.txtpb", _request())]
+
+
+def unhandled_command() -> list:
+    return [txtpb("command_unhandled.txtpb", _request())]
 
 
 def _increased_skeleton() -> types_pb2.EventPage:
     return txtpb("event_increased.txtpb", types_pb2.EventPage())
 
 
-def prior_history(n: int) -> types_pb2.EventBook | None:
+def prior_history(n: int) -> list:
     """``n`` prior increases: the Increased skeleton at consecutive
-    sequences, the head after them; None for none."""
-    if n == 0:
-        return None
+    sequences."""
     pages = []
     for sequence in range(n):
         page = _increased_skeleton()
         page.sequence.CopyFrom(seq(sequence))
-        pages.append(page)
-    return types_pb2.EventBook(pages=pages, next_sequence=seq(n))
+        pages.append(handler_pb2.HandleRequest(event=page))
+    return pages
 
 
-def corrupt_prior_history() -> types_pb2.EventBook:
+def corrupt_prior_history() -> list:
     """One Increased whose bytes do not decode (a truncated varint)."""
-    page = _increased_skeleton()
-    page.event.value = b"\xff\xff\xff"
-    return types_pb2.EventBook(pages=[page], next_sequence=seq(1))
+    parts = prior_history(1)
+    parts[0].event.event.value = b"\xff\xff\xff"
+    return parts
 
 
-def starting_state_history(count: int, sequence: int, event_at: int):
+def starting_state_history(count: int, sequence: int, event_at: int) -> list:
     """A starting state of ``count`` at ``sequence`` and one Increased at
     ``event_at``: the pages after the snapshot only (decision 14.40)."""
     page = _increased_skeleton()
     page.sequence.CopyFrom(seq(event_at))
-    return types_pb2.EventBook(
-        snapshot=types_pb2.Snapshot(
-            state=pack(counter_pb2.CounterState(count=count)), sequence=seq(sequence)
-        ),
-        pages=[page],
-        next_sequence=seq(event_at + 1),
+    snapshot = types_pb2.Snapshot(
+        state=pack(counter_pb2.CounterState(count=count)), sequence=seq(sequence)
     )
+    return [
+        handler_pb2.HandleRequest(snapshot=snapshot),
+        handler_pb2.HandleRequest(event=page),
+    ]
 
 
-def with_type_url_prefix(
-    request: handler_pb2.HandleRequest, prefix: str
-) -> handler_pb2.HandleRequest:
-    """``request`` with every Any type URL (the command's, its history's
+def with_type_url_prefix(parts: list, prefix: str) -> list:
+    """``parts`` with every Any type URL (the command's, its history's
     events') rewritten to ``prefix`` + the fully-qualified name."""
-
-    def rewrite(payload: any_pb2.Any) -> None:
+    payloads = [part.event.event for part in parts[:-1]]
+    for payload in [input_book(parts).page.payload, *payloads]:
         payload.type_url = prefix + type_name(payload)
-
-    rewrite(request.command.page.payload)
-    if request.HasField("history"):
-        for page in request.history.pages:
-            rewrite(page.event)
-    return request
+    return parts
 
 
 # ---------------------------------------------------------------------------
-# projector_dispatch.feature and context.feature: the projectors
+# context.feature: the projectors
 # ---------------------------------------------------------------------------
 
 
 class _Count:
-    """The CounterProjector's projection: host state, read back out of the
-    answer's projection."""
+    """The CounterProjector's projection: host state, read back out of what
+    the answer publishes."""
 
     def __init__(self) -> None:
         self.count = 0
@@ -266,14 +381,14 @@ class _Count:
 
 def counter_projector(*aggregates: str) -> ProjectorDispatch:
     """The CounterProjector over ``aggregates``: each Increased folds into a
-    running count, finished into a CounterProjectorState payload."""
+    running count, which it publishes as a CounterState."""
 
     def increased(projection, event, _ctx):
         decode(counter_pb2.Increased, event.value)
         projection.count += 1
 
     def finish(projection, _book):
-        return counter_pb2.CounterProjectorState(count=projection.count)
+        return counter_pb2.CounterState(count=projection.count)
 
     return (
         ProjectorDispatch("counter-projector", _Count)
@@ -283,19 +398,16 @@ def counter_projector(*aggregates: str) -> ProjectorDispatch:
     )
 
 
-def delivery(aggregate: str, n: int) -> projector_pb2.ProjectRequest:
-    """A run of ``n`` Increased events whose cover names ``aggregate``."""
-    return projector_pb2.ProjectRequest(
-        events=types_pb2.EventBook(
-            cover=types_pb2.Cover(aggregate=aggregate),
-            pages=[event_page(s, pack(counter_pb2.Increased())) for s in range(n)],
-        )
-    )
+def delivery(aggregate: str, n: int) -> list[projector_pb2.ProjectRequest]:
+    """``n`` Increased events of a stream of ``aggregate``."""
+    cover = types_pb2.Cover(aggregate=aggregate)
+    return project_parts(cover, event_pages(counter_pb2.Increased(), range(n)))
 
 
 def projected_count(answer: projector_pb2.ProjectResponse) -> int:
-    assert answer.HasField("projection"), "a projection"
-    return counter_pb2.CounterProjectorState.FromString(answer.projection.value).count
+    """The count a CounterProjector's one published message holds."""
+    (published,) = answer.publish
+    return counter_pb2.CounterState.FromString(published.value).count
 
 
 def _read_back(ctx: PageContext) -> tuple:
@@ -324,14 +436,10 @@ def metadata_projector(seen: list) -> ProjectorDispatch:
     )
 
 
-def tracked_book(label: str, sequences) -> projector_pb2.ProjectRequest:
-    """A run of Increased events of counter root ``label`` at ``sequences``."""
-    return projector_pb2.ProjectRequest(
-        events=types_pb2.EventBook(
-            cover=cover_of("counter", label),
-            pages=[event_page(s, pack(counter_pb2.Increased())) for s in sequences],
-        )
-    )
+def tracked_book(label: str, sequences) -> list[projector_pb2.ProjectRequest]:
+    """Increased events of counter root ``label`` at ``sequences``."""
+    pages = event_pages(counter_pb2.Increased(), sequences)
+    return project_parts(cover_of("counter", label), pages)
 
 
 # ---------------------------------------------------------------------------
@@ -352,7 +460,7 @@ def order_policy(seen: list[int]) -> PolicyDispatch:
         seen.append(ctx.sequence.sequence)
         return [_reserve_output()]
 
-    return PolicyDispatch("order-policy", "inventory").on_event(
+    return PolicyDispatch("order-policy").on_event(
         "counter", fq(counter_pb2.Increased), increased
     )
 
@@ -364,19 +472,15 @@ def metadata_policy(seen: list) -> PolicyDispatch:
         seen.append(_read_back(ctx))
         return [_reserve_output()]
 
-    return PolicyDispatch("order-policy", "inventory").on_event(
+    return PolicyDispatch("order-policy").on_event(
         "counter", fq(counter_pb2.Increased), increased
     )
 
 
-def policy_event_source(full_name: str, sequence: int) -> policy_pb2.ReactRequest:
-    """React's request: a counter book holding one ``full_name`` event."""
-    return policy_pb2.ReactRequest(
-        events=types_pb2.EventBook(
-            cover=types_pb2.Cover(aggregate="counter"),
-            pages=[event_page(sequence, any_pb2.Any(type_url="/" + full_name))],
-        )
-    )
+def policy_event_source(full_name: str, sequence: int) -> list:
+    """React's messages for one ``full_name`` event of a counter."""
+    page = event_page(sequence, any_pb2.Any(type_url="/" + full_name))
+    return react_parts(types_pb2.Cover(aggregate="counter"), [page])
 
 
 def full_meta(
@@ -388,18 +492,19 @@ def full_meta(
     meta = types_pb2.EventMeta(
         correlation_id=uuid_of(correlation),
         recorded_at=timestamp_pb2.Timestamp(seconds=second),
-        rules_version=program_version,
+        program_version=program_version,
     )
     meta.fact.fact_id.CopyFrom(uuid_of(command_label))
     meta.fact.external.external_id = fact
     return meta
 
 
-def metadata_book(label: str, sequence: int, meta) -> types_pb2.EventBook:
-    """One Increased of counter root ``label`` at ``sequence`` with ``meta``."""
+def metadata_event(label: str, sequence: int, meta) -> tuple:
+    """The cover of counter root ``label`` and, in a list, its one Increased
+    at ``sequence`` with ``meta``."""
     page = event_page(sequence, pack(counter_pb2.Increased()))
     page.meta.CopyFrom(meta)
-    return types_pb2.EventBook(cover=cover_of("counter", label), pages=[page])
+    return cover_of("counter", label), [page]
 
 
 # ---------------------------------------------------------------------------
@@ -434,43 +539,28 @@ def ledger_aggregate(covers: list, applied: list[int]) -> AggregateDispatch:
     )
 
 
-def ledger_command(label: str, sequences=()) -> handler_pb2.HandleRequest:
+def ledger_command(label: str, sequences=()) -> list:
     """An IncreaseBy for the ledger root ``label``, over prior Increased
     events at ``sequences``."""
-    request = handler_pb2.HandleRequest()
-    request.command.cover.CopyFrom(cover_of("ledger", label))
-    request.command.page.CopyFrom(command_page(pack(counter_pb2.IncreaseBy(n=1))))
-    if sequences:
-        request.history.CopyFrom(
-            types_pb2.EventBook(
-                pages=[event_page(s, pack(counter_pb2.Increased())) for s in sequences],
-                next_sequence=seq(sequences[-1] + 1),
-            )
-        )
-    return request
+    book = types_pb2.CommandBook(
+        cover=cover_of("ledger", label),
+        page=command_page(pack(counter_pb2.IncreaseBy(n=1))),
+    )
+    return handle_parts(book, event_pages(counter_pb2.Increased(), sequences))
 
 
-def ledger_fact(fact: str, prior: int) -> handler_pb2.RecordRequest:
+def ledger_fact(fact: str, prior: int) -> list:
     """A ``test.counter.<fact>`` fact (empty payload) for the ledger, over
     ``prior`` Increased events."""
-    request = handler_pb2.RecordRequest()
-    request.fact.cover.CopyFrom(cover_of("ledger", "ledger-1"))
     payload = any_pb2.Any(type_url=f"/test.counter.{fact}")
-    request.fact.page.CopyFrom(fact_page(payload, "fact-1"))
-    if prior:
-        request.history.CopyFrom(
-            types_pb2.EventBook(
-                pages=[
-                    event_page(s, pack(counter_pb2.Increased())) for s in range(prior)
-                ],
-                next_sequence=seq(prior),
-            )
-        )
-    return request
+    book = types_pb2.ReferenceBook(
+        cover=cover_of("ledger", "ledger-1"), page=fact_page(payload, "fact-1")
+    )
+    return record_parts(book, event_pages(counter_pb2.Increased(), range(prior)))
 
 
 # ---------------------------------------------------------------------------
-# handling.feature: the order aggregate, the fulfillment process manager
+# handling.feature: the order aggregate
 # ---------------------------------------------------------------------------
 
 
@@ -510,7 +600,7 @@ class Fails:
             return Refused(order_pb2.PriceMoved(item=self.item))
         if self.kind == "errs":
             return UnclassifiedError(self.text)
-        if self.kind == "panics":
+        if self.kind in ("panics", "crash"):
             return IndexError(self.text)
         if self.kind == "bug":
             return Bug(self.code, **dict(self.args))
@@ -530,8 +620,9 @@ class Fails:
 class OrderBehaviour:
     """How the order aggregate behaves in a scenario: its build version,
     how AddItem fails, what it returns ("item_added", "restock",
-    "observe", "fails", "chain"), and the fact handler's ("recorded",
-    "delivered_note", "fails")."""
+    "observe", "fails", "chain"), the fact handler's ("recorded",
+    "delivered_note", "fails"), and whether the fold of :data:`ROTTEN`
+    crashes rather than fails."""
 
     program_version: str = ""
     fails: Fails | None = None
@@ -540,6 +631,7 @@ class OrderBehaviour:
     chain: int = 0
     fact: str = "recorded"
     fact_fails: Fails | None = None
+    fold_crashes: bool = False
     step_seen: list = field(default_factory=list)
 
 
@@ -547,18 +639,23 @@ def _items(state: order_pb2.OrderState) -> tuple[str, ...]:
     return tuple(sorted(state.items))
 
 
-def order_rebuilder() -> Rebuilder:
-    """ItemAdded bumps an item (failing on :data:`ROTTEN`), ItemDelivered
-    records a delivery, OrderNoteAdded sets the notes."""
+def order_rebuilder(crashes: bool = False) -> Rebuilder:
+    """ItemAdded bumps an item and ItemDelivered records a delivery (each
+    failing on :data:`ROTTEN`, or crashing on it if it ``crashes``), OrderNoteAdded sets the notes.
+    """
+
+    def sound(item: str) -> str:
+        if item == ROTTEN:
+            text = f"cannot fold the {ROTTEN} item"
+            raise IndexError(text) if crashes else UnclassifiedError(text)
+        return item
 
     def item_added(state, event, _ctx):
-        item = decode(order_pb2.ItemAdded, event.value).item
-        if item == ROTTEN:
-            raise UnclassifiedError(f"cannot fold the {ROTTEN} item")
-        state.items[item] += 1
+        state.items[sound(decode(order_pb2.ItemAdded, event.value).item)] += 1
 
     def delivered(state, event, _ctx):
-        state.delivered.append(decode(order_pb2.ItemDelivered, event.value).item)
+        item = decode(order_pb2.ItemDelivered, event.value).item
+        state.delivered.append(sound(item))
 
     def note_added(state, event, _ctx):
         state.notes = decode(order_pb2.OrderNoteAdded, event.value).note
@@ -630,8 +727,8 @@ def _add_item_emit(item: str, behaviour: OrderBehaviour) -> Emit:
 def order_aggregate(behaviour: OrderBehaviour, seen: list) -> AggregateDispatch:
     """The order aggregate (aggregate "order") behaving as ``behaviour``:
     AddItem records what business code saw, then fails or answers its Emit;
-    Acknowledge answers no events; the fact ItemDelivered is recorded as
-    received (or as ``behaviour.fact`` says)."""
+    Acknowledge answers no events; the fact RecordItemDelivery is recorded as
+    one ItemDelivered (or as ``behaviour.fact`` says)."""
 
     def add_item(cmd, state, ctx: CommandContext):
         item = decode(order_pb2.AddItem, cmd.value).item
@@ -640,27 +737,31 @@ def order_aggregate(behaviour: OrderBehaviour, seen: list) -> AggregateDispatch:
             raise behaviour.fails.fail()
         return _add_item_emit(item, behaviour)
 
-    def item_delivered(payload, state, ctx: CommandContext):
-        # A payload that does not decode is ANY_DECODE_FAILED, naming its
+    def record_delivery(payload, state, ctx: CommandContext):
+        # A payload that does not decode is PAYLOAD_UNDECODABLE, naming its
         # message type (C-0670).
-        item = decode(order_pb2.ItemDelivered, payload.value).item
+        item = decode(order_pb2.RecordItemDelivery, payload.value).item
         seen.append(
             OrderObserved(type_name(payload), item, _items(state), ctx.recorded_at)
         )
         if behaviour.fact == "fails":
             raise behaviour.fact_fails.fail_as_bug()
         if behaviour.fact == "delivered_note":
-            delivered = f"delivered {item}"
-            return Emit([payload], lambda _state, _ctx: Emit.of(note(delivered)))
-        return Emit.of(payload)
+            told = note(f"delivered {item}")
+            return Emit([delivered(item)], lambda _state, _ctx: Emit.of(told))
+        return Emit.of(delivered(item))
 
     return (
-        AggregateDispatch("order", "order", order_rebuilder())
+        AggregateDispatch("order", "order", order_rebuilder(behaviour.fold_crashes))
         .with_program_version(behaviour.program_version)
         .on_command(fq(order_pb2.AddItem), add_item)
         .on_command(fq(order_pb2.Acknowledge), lambda _c, _s, _x: Emit())
-        .on_fact(fq(order_pb2.ItemDelivered), item_delivered)
+        .on_fact(fq(order_pb2.RecordItemDelivery), record_delivery)
     )
+
+
+def delivered(item: str) -> any_pb2.Any:
+    return pack(order_pb2.ItemDelivered(item=item))
 
 
 def _order_event(kind: str, value: str) -> any_pb2.Any:
@@ -671,48 +772,38 @@ def _order_event(kind: str, value: str) -> any_pb2.Any:
     raise AssertionError(f"no order event {kind}")
 
 
-def order_history(history, snapshot=None) -> types_pb2.EventBook:
-    """The order stream "order-1" of ``history`` ((kind, value) at
-    sequences 0..) over an optional delivered snapshot."""
-    book = types_pb2.EventBook(
-        cover=cover_of("order", "order-1"),
-        pages=[
-            event_page(s, _order_event(kind, value))
-            for s, (kind, value) in enumerate(history)
-        ],
-        next_sequence=seq(len(history)),
-    )
-    if snapshot is not None:
-        book.snapshot.CopyFrom(snapshot)
-    return book
+def order_history(history) -> list[types_pb2.EventPage]:
+    """The events of ``history`` ((kind, value) at sequences 0..)."""
+    return [
+        event_page(s, _order_event(kind, value))
+        for s, (kind, value) in enumerate(history)
+    ]
 
 
-def order_command(
-    name: str, item: str, history=(), snapshot=None
-) -> handler_pb2.HandleRequest:
+def order_command(name: str, item: str, history=(), snapshot=None, at=None) -> list:
     """An ``orders.v1.<name>`` command for ``item`` (every orders.v1
-    command carries its item in field 1) over ``history``."""
-    request = handler_pb2.HandleRequest(history=order_history(history, snapshot))
-    request.command.cover.CopyFrom(cover_of("order", "order-1"))
+    command carries its item in field 1) over ``history``, accepted ``at``."""
     payload = any_pb2.Any(
         type_url=f"/orders.v1.{name}",
         value=order_pb2.AddItem(item=item).SerializeToString(),
     )
-    request.command.page.CopyFrom(command_page(payload))
-    return request
+    book = types_pb2.CommandBook(
+        cover=cover_of("order", "order-1"), page=command_page(payload)
+    )
+    return handle_parts(book, order_history(history), snapshot, at=at)
 
 
-def order_fact(name: str, item: str, history=()) -> handler_pb2.RecordRequest:
-    """An ``orders.v1.<name>`` fact for ``item``, in a reference book over
-    ``history``."""
-    request = handler_pb2.RecordRequest(history=order_history(history))
-    request.fact.cover.CopyFrom(cover_of("order", "order-1"))
+def order_fact(name: str, item: str, history=(), at=None) -> list:
+    """An ``orders.v1.<name>`` fact for ``item`` over ``history``, accepted
+    ``at``."""
     payload = any_pb2.Any(
         type_url=f"/orders.v1.{name}",
-        value=order_pb2.ItemDelivered(item=item).SerializeToString(),
+        value=order_pb2.RecordItemDelivery(item=item).SerializeToString(),
     )
-    request.fact.page.CopyFrom(fact_page(payload, "delivery-1"))
-    return request
+    book = types_pb2.ReferenceBook(
+        cover=cover_of("order", "order-1"), page=fact_page(payload, "delivery-1")
+    )
+    return record_parts(book, order_history(history), at=at)
 
 
 def order_snapshot(items, program_version: str) -> types_pb2.Snapshot:
@@ -722,7 +813,7 @@ def order_snapshot(items, program_version: str) -> types_pb2.Snapshot:
     for item in items:
         state.items[item] = 1
     return types_pb2.Snapshot(
-        sequence=seq(0), state=pack(state), rules_version=program_version
+        sequence=seq(0), state=pack(state), program_version=program_version
     )
 
 
@@ -738,46 +829,37 @@ def read_order_state(image: any_pb2.Any) -> tuple:
     )
 
 
-def fulfillment_pm(program_version: str, sends: bool) -> ProcessManagerDispatch:
-    """The fulfillment process manager: each OrderPlaced answers one
-    FulfillmentStarted (folded into ``placed``) and, when ``sends``, one
-    ReserveStock for the inventory rooted at :data:`RESERVE_ROOT`."""
-
-    def started(state, _event, _ctx):
-        state.placed += 1
-
-    def placed(_event, _state, _ctx):
-        outputs = (
-            [command(uuid_of(RESERVE_ROOT), order_pb2.ReserveStock(item="apple"))]
-            if sends
-            else []
-        )
-        return Reaction(events=[order_pb2.FulfillmentStarted()], outputs=outputs)
-
-    rebuilder = Rebuilder(order_pb2.FulfillmentState).apply_with_context(
-        fq(order_pb2.FulfillmentStarted), started
-    )
-    return (
-        ProcessManagerDispatch("fulfillment", "fulfillment", rebuilder)
-        .with_program_version(program_version)
-        .on_event(fq(order_pb2.OrderPlaced), placed)
-    )
-
-
 def order_placed_book(sequences) -> types_pb2.EventBook:
     """The order stream "order-1": OrderPlaced events at ``sequences``."""
     return types_pb2.EventBook(
         cover=cover_of("order", "order-1"),
-        pages=[event_page(s, pack(order_pb2.OrderPlaced())) for s in sequences],
+        pages=event_pages(order_pb2.OrderPlaced(), sequences),
     )
 
 
-def order_placed_delivery(sequences) -> process_manager_pb2.ProcessManagerRequest:
-    """The fulfillment PM's request: OrderPlaced at ``sequences``, over its
-    instance's stream with no prior events."""
-    return process_manager_pb2.ProcessManagerRequest(
-        events=order_placed_book(sequences),
-        history=types_pb2.EventBook(cover=cover_of("fulfillment", "order-1")),
+def sent_reserve_stock() -> types_pb2.CommandBook:
+    """The ReserveStock the order-fulfillment policy sent: to "inventory"
+    "inv-7", produced by the OrderPlaced of "order" "order-1" at sequence 3,
+    as the coordinator stamped it."""
+    page = types_pb2.CommandPage(
+        payload=pack(order_pb2.ReserveStock(item="apple")),
+        command_id=uuid_of("reserve-1"),
+        correlation_id=uuid_of("order-1"),
+    )
+    page.produced.causation.stream.CopyFrom(cover_of("order", "order-1"))
+    page.produced.causation.sequence.CopyFrom(seq(3))
+    page.produced.component = "order-fulfillment"
+    page.produced.depth = 1
+    return types_pb2.CommandBook(cover=cover_of("inventory", "inv-7"), page=page)
+
+
+def refused_reserve(refusal) -> types_pb2.RefusedCommand:
+    """What the policy is handed when that ReserveStock is refused with
+    ``refusal`` (a message)."""
+    return types_pb2.RefusedCommand(
+        trigger=order_placed_book([3]),
+        command=sent_reserve_stock(),
+        refusal=pack(refusal),
     )
 
 

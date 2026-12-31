@@ -17,10 +17,10 @@ from .proto.io.angzarr.transport.distributed.v1.command_handler_pb2_grpc import 
     CommandHandlerCoordinatorServiceStub,
 )
 from .proto.io.angzarr.transport.distributed.v1.query_pb2 import (
-    CorrelationQuery,
     ListStreamsRequest,
     Query,
     SequenceRange,
+    StreamHead,
     TemporalQuery,
 )
 from .proto.io.angzarr.transport.distributed.v1.query_pb2_grpc import (
@@ -36,7 +36,6 @@ from .proto.io.angzarr.v1.types_pb2 import (
     EventMeta,
     EventPage,
     FactPage,
-    Projection,
     ReferenceBook,
     Sequence,
     Snapshot,
@@ -52,7 +51,6 @@ __all__ = [
     "CommandPage",
     "CommandResult",
     "CommandSyncResult",
-    "CorrelationQuery",
     "Cover",
     "EventBook",
     "EventMeta",
@@ -61,12 +59,12 @@ __all__ = [
     "FactPage",
     "HandleSyncRequest",
     "ListStreamsRequest",
-    "Projection",
     "Query",
     "RecordSyncRequest",
     "ReferenceBook",
     "Sequence",
     "SequenceRange",
     "Snapshot",
+    "StreamHead",
     "TemporalQuery",
 ]

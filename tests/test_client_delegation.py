@@ -99,7 +99,8 @@ class TestCommandHandlerClientCalls:
         stub = Mock(Handle=RecordingRpc("resp"))
         client = CommandHandlerClient.from_stub(stub)
 
-        builder = client.command_new("orders").with_type_url("t").with_payload(b"p")
+        builder = client.command_new("orders").with_id(CORRELATION)
+        builder.with_type_url("t").with_payload(b"p")
         assert builder.execute() == "resp"
 
         request = stub.Handle.calls[0][0]

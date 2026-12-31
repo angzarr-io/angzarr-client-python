@@ -85,26 +85,17 @@ def make_event_page(
 def make_event_book(
     cover: Cover,
     pages: list[EventPage] | None = None,
-    next_sequence: int | None = None,
 ) -> EventBook:
     """Create an EventBook.
 
     Args:
         cover: The Cover identifying the aggregate
         pages: List of EventPages (defaults to empty)
-        next_sequence: Next sequence number (defaults to len(pages))
 
     Returns:
         EventBook proto
     """
-    pages = pages or []
-    return EventBook(
-        cover=cover,
-        pages=pages,
-        next_sequence=Sequence(
-            sequence=next_sequence if next_sequence is not None else len(pages)
-        ),
-    )
+    return EventBook(cover=cover, pages=pages or [])
 
 
 def make_command_page(command: ProtoAny) -> CommandPage:

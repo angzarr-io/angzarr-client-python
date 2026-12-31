@@ -1,7 +1,7 @@
 """Step defs for features/client/testing.feature.
 
 Exercises the cross-language testing subpackage: deterministic UUIDs under
-DEFAULT_TEST_NAMESPACE, builder shapes for Cover/EventPage/EventBook, and
+DEFAULT_TEST_NAMESPACE, the Cover builder, and
 ScenarioContext reset semantics.
 """
 
@@ -18,7 +18,6 @@ from angzarr_client.testing import (
     DEFAULT_TEST_NAMESPACE,
     ScenarioContext,
     make_cover,
-    make_event_book,
     uuid_for,
     uuid_obj_for,
     uuid_str_for,
@@ -34,7 +33,6 @@ class _State:
     uuid_obj: UUID | None = None
     derived_root: bytes | None = None
     cover: Any = None
-    event_book: Any = None
     context: ScenarioContext | None = None
 
 
@@ -98,22 +96,6 @@ def _then_cover_domain(state: _State, domain: str) -> None:
 @then("the cover's root bytes match the derived root")
 def _then_cover_root_matches(state: _State) -> None:
     assert state.cover.root.value == state.derived_root
-
-
-@given(parsers.parse('a cover with aggregate "{domain}" for that root'))
-def _given_cover_for_root(state: _State, domain: str) -> None:
-    assert state.derived_root is not None
-    state.cover = make_cover(domain, state.derived_root)
-
-
-@when("I call make_event_book with that cover, no pages, and no explicit next_sequence")
-def _when_make_event_book(state: _State) -> None:
-    state.event_book = make_event_book(state.cover, pages=[])
-
-
-@then(parsers.parse("the resulting event book has next_sequence equal to {seq:d}"))
-def _then_event_book_next_sequence(state: _State, seq: int) -> None:
-    assert state.event_book.next_sequence.sequence == seq
 
 
 @given(

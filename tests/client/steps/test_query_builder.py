@@ -16,8 +16,6 @@ from angzarr_client._pb import EventBook, Query
 from angzarr_client.builder import QueryBuilder
 from angzarr_client.errors import InvalidTimestampError
 
-from ._fakes import correlation_for
-
 scenarios("parity/client/query_builder.feature")
 
 
@@ -126,7 +124,7 @@ def _when_build_query_domain(state: _World, domain: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# When: range / temporal / correlation / edition
+# When: range / temporal
 # ---------------------------------------------------------------------------
 
 
@@ -160,18 +158,6 @@ def _when_set_as_of_time(state: _World, rfc3339: str) -> None:
     _try_build(state)
 
 
-@when(parsers.parse('I set by_correlation_id to "{cid}"'))
-def _when_set_correlation_id(state: _World, cid: str) -> None:
-    state.builder = _ensure_builder(state).by_correlation_id(correlation_for(cid))
-    _try_build(state)
-
-
-@when(parsers.parse('I set edition to "{edition}"'))
-def _when_set_edition(state: _World, edition: str) -> None:
-    state.builder = _ensure_builder(state).edition(edition)
-    _try_build(state)
-
-
 # ---------------------------------------------------------------------------
 # When: fluent chaining
 # ---------------------------------------------------------------------------
@@ -182,10 +168,10 @@ def _when_fluent_chaining(state: _World, docstring: str) -> None:
     state.domain = "orders"
     state.root = uuid4()
     state.has_root = True
-    builder = (
-        QueryBuilder(state.client, state.domain, state.root)  # type: ignore[arg-type]
-        .edition("test-branch")
-        .range(10)
+    builder = QueryBuilder(
+        state.client, state.domain, state.root
+    ).range(  # type: ignore[arg-type]
+        10
     )
     try:
         state.built = builder.build()
@@ -244,14 +230,6 @@ def _when_call_query(state: _World, domain: str) -> None:
     state.root = uuid4()
     state.has_root = True
     state.builder = QueryBuilder(state.client, state.domain, state.root)  # type: ignore[arg-type]
-    _try_build(state)
-
-
-@when(parsers.parse('I call client.query_domain("{domain}")'))
-def _when_call_query_domain(state: _World, domain: str) -> None:
-    state.domain = domain
-    state.has_root = False
-    state.builder = QueryBuilder(state.client, state.domain)  # type: ignore[arg-type]
     _try_build(state)
 
 
@@ -338,33 +316,6 @@ def _then_error_invalid_timestamp(state: _World) -> None:
     )
 
 
-@then(parsers.parse('the built query should have correlation ID "{expected}"'))
-def _then_query_correlation_id(state: _World, expected: str) -> None:
-    assert state.built is not None
-    assert state.built.correlation_id.value == correlation_for(expected).bytes
-
-
-@then(parsers.parse('the built query should have edition "{expected}"'))
-def _then_query_edition(state: _World, expected: str) -> None:
-    assert state.built is not None
-    assert state.built.cover.HasField("edition")
-    assert state.built.cover.edition == expected
-
-
-@then("the built query should have no edition")
-def _then_query_no_edition(state: _World) -> None:
-    assert state.built is not None
-    has_edition = state.built.cover.HasField("edition") and bool(
-        state.built.cover.edition
-    )
-    assert not has_edition
-
-
-@then("the query should target main timeline")
-def _then_main_timeline(state: _World) -> None:
-    assert state.built is not None
-
-
 @then("the query build should succeed")
 def _then_query_build_succeeds(state: _World) -> None:
     assert state.built is not None
@@ -374,7 +325,6 @@ def _then_query_build_succeeds(state: _World) -> None:
 @then("all chained query values should be preserved")
 def _then_chained_query_values(state: _World) -> None:
     assert state.built is not None
-    assert state.built.cover.edition == "test-branch"
     assert state.built.HasField("range")
     assert state.built.range.lower.sequence == 10
 
@@ -422,19 +372,3 @@ def _then_receive_query_builder(state: _World) -> None:
     assert state.built is not None
     assert state.built.cover.aggregate
     assert state.built.cover.HasField("root")
-
-
-@then("I should receive a QueryBuilder with no root set")
-def _then_receive_query_builder_no_root(state: _World) -> None:
-    assert state.builder is not None
-    assert state.built is not None
-    assert (
-        not state.built.cover.HasField("root") or len(state.built.cover.root.value) == 0
-    )
-
-
-@then("I can chain by_correlation_id")
-def _then_can_chain_correlation(state: _World) -> None:
-    assert state.builder is not None
-    rebuilt = state.builder.by_correlation_id(correlation_for("chain-test")).build()
-    assert rebuilt.correlation_id.value == correlation_for("chain-test").bytes

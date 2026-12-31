@@ -41,7 +41,7 @@ from angzarr_client.errors import (
     TransportError,
 )
 from angzarr_client.proto.io.angzarr.transport.distributed.v1 import query_pb2_grpc
-from angzarr_client.proto.io.angzarr.v1 import reason_args
+from angzarr_client.proto.io.angzarr.v1 import reason_args, types_pb2
 from angzarr_client.router import CodedError, GrpcCode
 
 from ._fakes import GenericCommand, TestBackend, cover, order_type_url, root_for
@@ -286,6 +286,7 @@ def _when_execute_mock_expecting(state: _State, seq: int) -> None:
     client = CommandHandlerClient.from_channel(state.backend.channel())
     command = (
         client.command("orders", root_for("order-1"))
+        .with_id(root_for("command-1"))
         .with_command(order_type_url("AddItem"), GenericCommand(data="x"))
         .with_expected_sequence(seq)
     )
@@ -427,18 +428,6 @@ def _then_code_not_found(state: _State) -> None:
     assert err.grpc_code == grpc.StatusCode.NOT_FOUND
 
 
-@then("is_precondition_failed should return true")
-def _then_is_precondition_failed_true(state: _State) -> None:
-    assert _err(state).is_precondition_failed()
-
-
-@then("code should return FAILED_PRECONDITION")
-def _then_code_failed_precondition(state: _State) -> None:
-    err = _err(state)
-    assert isinstance(err, GRPCError)
-    assert err.grpc_code == grpc.StatusCode.FAILED_PRECONDITION
-
-
 @then("is_aborted should return true")
 def _then_is_aborted_true(state: _State) -> None:
     assert _err(state).is_aborted()
@@ -510,11 +499,6 @@ def _then_no_number(state: _State) -> None:
     assert not err.details
 
 
-@then("the error indicates optimistic lock failure")
-def _then_indicates_optimistic_lock(state: _State) -> None:
-    assert _err(state).is_precondition_failed()
-
-
 @then("code should return INVALID_ARGUMENT")
 def _then_code_invalid_argument(state: _State) -> None:
     err = _err(state)
@@ -569,7 +553,8 @@ def _then_get_full_status(state: _State) -> None:
     err = _err(state)
     assert isinstance(err, GRPCError)
     assert err.status().code == grpc.StatusCode.INTERNAL.value[0]
-    assert len(err.status().details) == 2
+    kinds = [detail.type_url.rpartition(".")[2] for detail in err.status().details]
+    assert kinds == ["ErrorInfo", "DiagnosticList", "RetryInfo"]
 
 
 @then("I can access the status code, its message (the reason key), and details")
@@ -583,8 +568,11 @@ def _then_access_status_parts(state: _State) -> None:
     assert dict(info.metadata) == {
         reason_args.CAUSE: codes.ANGZARR_REASON_HANDLER_PANICKED
     }
+    typed = types_pb2.DiagnosticList()
+    assert status.details[1].Unpack(typed)
+    assert [reason.code for reason in typed.items] == [status.message]
     retry = error_details_pb2.RetryInfo()
-    assert status.details[1].Unpack(retry)
+    assert status.details[2].Unpack(retry)
     assert retry == _RETRY
 
 

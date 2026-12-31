@@ -7,7 +7,7 @@ particularly useful for Gherkin/BDD scenarios.
 from dataclasses import dataclass, field
 from typing import Any
 
-from .._pb import UUID, Cover, EventBook, Sequence
+from .._pb import UUID, Cover, EventBook
 from ..router import Refused
 from .builders import make_event_page, pack_event
 
@@ -66,7 +66,7 @@ class ScenarioContext:
         events added via add_event().
 
         Returns:
-            EventBook with cover, pages, and next_sequence set
+            EventBook with cover and pages set
         """
         pages = [
             make_event_page(i, event_any) for i, event_any in enumerate(self.events)
@@ -77,7 +77,6 @@ class ScenarioContext:
                 root=UUID(value=self.root),
             ),
             pages=pages,
-            next_sequence=Sequence(sequence=len(pages)),
         )
 
     def add_event(self, event_msg):

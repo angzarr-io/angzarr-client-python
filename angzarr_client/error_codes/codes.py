@@ -22,6 +22,10 @@ STATUS_FORBIDDEN = "STATUS_FORBIDDEN"
 # Builder
 COMMAND_TYPE_URL_MISSING = "COMMAND_TYPE_URL_MISSING"
 COMMAND_PAYLOAD_MISSING = "COMMAND_PAYLOAD_MISSING"
+COMMAND_ID_MISSING = "COMMAND_ID_MISSING"
+
+# A fact that names no id, whose type marks no parts of one
+FACT_ID_MISSING = "FACT_ID_MISSING"
 
 # Conversion
 PROTO_UUID_INVALID = "PROTO_UUID_INVALID"
@@ -78,7 +82,10 @@ CHILD_SOCKET_NOT_UTF8 = "CHILD_SOCKET_NOT_UTF8"
 HOST_SERVICE_UNNAMED = "HOST_SERVICE_UNNAMED"
 HOST_ALREADY_STARTED = "HOST_ALREADY_STARTED"
 
-# Process-manager compensation (angzarr_client.compensation, decision 14.74)
-# A step's undo targets a command, which its destination may refuse:
-# refused when the step is registered (details: step, command).
-UNDO_TARGETS_COMMAND = "UNDO_TARGETS_COMMAND"
+# The router (angzarr_client.router.errors): what the spec gives no key for.
+# A policy or a projector with no answer for a stream's delete or end
+# (details: event_type), an input naming an edition (details: edition), and a
+# call whose parts are missing or out of place.
+ANSWER_UNWRITTEN = "ANSWER_UNWRITTEN"
+UNKNOWN_EDITION = "UNKNOWN_EDITION"
+CALL_NOT_WHOLE = "CALL_NOT_WHOLE"

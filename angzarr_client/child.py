@@ -13,15 +13,17 @@ the same for every language:
   names it back nowhere. A child given neither, or a path that is not UTF-8,
   binds nothing and fails to start (:class:`~angzarr_client.host.
   ConfigurationError`, ``CHILD_SOCKET_UNSET`` or ``CHILD_SOCKET_NOT_UTF8``).
-- Readiness is health: the host checks ``grpc.health.v1`` for the overall
-  server (``""``) on the path until it answers SERVING, then calls
-  ``ComponentService.Describe`` and the component's kind service.
+- Readiness is health: the host asks ``grpc.health.v1`` on the path for
+  ``angzarr-readiness`` until it answers SERVING, then calls
+  ``ComponentService.Describe`` and the component's kind service. The host
+  registers that name, ``angzarr-liveness`` and the overall ``""`` before it
+  serves (:mod:`angzarr_client.readiness`).
 - Stdout carries no protocol: logs and any stray ``print`` go to stderr,
   because :func:`run_child` points file descriptor 1 at stderr before it
   starts the host.
 - The child serves until its stdin reaches end of file (the host closed it
   or exited) or it receives SIGTERM or SIGINT, reading and discarding
-  anything given on stdin. It then reports NOT_SERVING, stops the host
+  anything given on stdin. It then reports itself not ready, stops the host
   gracefully, removes the socket file and returns.
 """
 

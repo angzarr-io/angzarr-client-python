@@ -50,6 +50,7 @@ class _World:
         root = self.root or uuid4()
         return (
             self.client.command_handler.command(self.domain, root)
+            .with_id(uuid4())
             .with_command(
                 order_type_url("AddItem"), GenericCommand(data="via-domain-client")
             )

@@ -18,19 +18,16 @@ from google.protobuf import any_pb2
 from google.protobuf.message import DecodeError
 from google.rpc import error_details_pb2
 
-from angzarr_client.proto.io.angzarr.component.v1 import (
-    command_handler_pb2,
-    policy_pb2,
-    process_manager_pb2,
-    projector_pb2,
-)
 from angzarr_client.proto.io.angzarr.v1 import reason_args, types_pb2
 from angzarr_client.router import (
     AggregateDispatch,
     Bug,
     CodedError,
+    EventCall,
     GrpcCode,
+    HandleCall,
     Rebuilder,
+    RecordCall,
     Refused,
     RetryableBug,
     Router,
@@ -111,13 +108,41 @@ def test_its_text_is_its_code_then_its_args_quoted_to_parse_back(value, shown):
 def test_it_travels_as_a_status_whose_message_is_its_key():
     err = CodedError("SEAT_TAKEN", GrpcCode.ALREADY_EXISTS, {"seat": "3"})
     status = err.status()
-    assert (status.code, status.message, len(status.details)) == (6, "SEAT_TAKEN", 1)
+    assert (status.code, status.message, len(status.details)) == (6, "SEAT_TAKEN", 2)
     info = _info(err)
     assert (info.reason, info.domain, dict(info.metadata)) == (
         "SEAT_TAKEN",
         "angzarr.io",
         {"seat": "3"},
     )
+
+
+def _typed(err: CodedError) -> types_pb2.DiagnosticList:
+    typed = types_pb2.DiagnosticList()
+    assert err.status().details[1].Unpack(typed)
+    return typed
+
+
+def test_beside_it_travels_the_typed_error_with_its_cause_nested():
+    # An ErrorInfo's metadata is flat text: a caller that wants the cause as an
+    # error of its own reads it here, however deep it goes.
+    err = CodedError(
+        "OUTER",
+        extras={
+            "seat": "3",
+            "cause": "MIDDLE",
+            "cause.table": "t1",
+            "cause.cause": "INNER",
+        },
+    )
+    inner = types_pb2.Diagnostic(code="INNER")
+    middle = types_pb2.Diagnostic(code="MIDDLE")
+    middle.typed_args.add(name="table", text="t1")
+    middle.typed_args.add(name="cause", nested=inner)
+    outer = types_pb2.Diagnostic(code="OUTER")
+    outer.typed_args.add(name="seat", text="3")
+    outer.typed_args.add(name="cause", nested=middle)
+    assert _typed(err) == types_pb2.DiagnosticList(items=[outer])
 
 
 def test_every_router_key_is_raised_under_its_declared_status():
@@ -186,10 +211,11 @@ def test_an_undecodable_payload_names_its_message_type_and_the_runtimes_text():
         "example.com/types/test.counter.IncreaseBy", ValueError("bad wire")
     )
     assert (err.code, err.grpc) == (
-        "ANGZARR_REASON_ANY_DECODE_FAILED",
-        GrpcCode.INTERNAL,
+        "ANGZARR_REASON_PAYLOAD_UNDECODABLE",
+        GrpcCode.DATA_LOSS,
     )
     assert err.extras == {
+        "type_url": "example.com/types/test.counter.IncreaseBy",
         "message_type": "test.counter.IncreaseBy",
         "ext_err_txt": "bad wire",
     }
@@ -200,6 +226,7 @@ def test_decode_carries_the_runtimes_own_text():
         counter_pb2.IncreaseBy.FromString(b"\xff\xff\xff")
     err = _raises(decode, counter_pb2.IncreaseBy, b"\xff\xff\xff")
     assert err.extras == {
+        "type_url": "/test.counter.IncreaseBy",
         "message_type": "test.counter.IncreaseBy",
         "ext_err_txt": str(runtime.value),
     }
@@ -232,18 +259,22 @@ def _raising(exc):
 
 
 @pytest.mark.parametrize(
-    ("escaped", "extras"),
+    ("escaped", "status", "extras"),
     [
-        (UnclassifiedError("socket gone"), {}),
-        (KeyError("socket gone"), {"cause": "ANGZARR_REASON_HANDLER_PANICKED"}),
+        (UnclassifiedError("socket gone"), GrpcCode.INTERNAL, {}),
+        (
+            KeyError("socket gone"),
+            GrpcCode.UNAVAILABLE,
+            {"cause": "ANGZARR_REASON_HANDLER_PANICKED"},
+        ),
     ],
 )
-def test_what_escapes_is_logged_never_answered(caplog, escaped, extras):
+def test_what_escapes_is_logged_never_answered(caplog, escaped, status, extras):
     with caplog.at_level(logging.ERROR, router_errors.__name__):
         err = _raises(
-            _aggregate(_raising(escaped)).dispatch_handle, fx.increase_command(1)
+            fx.dispatch, _aggregate(_raising(escaped)), fx.increase_command(1)
         )
-    assert (err.code, err.grpc, err.extras) == (_UNHANDLED, GrpcCode.INTERNAL, extras)
+    assert (err.code, err.grpc, err.extras) == (_UNHANDLED, status, extras)
     [record] = caplog.records
     assert (record.msg, record.exc_info[1]) == ("handler_escaped", escaped)
     assert "socket gone" not in str(err)
@@ -252,14 +283,12 @@ def test_what_escapes_is_logged_never_answered(caplog, escaped, extras):
 def test_a_coded_error_escapes_as_itself():
     bug = Bug("LEDGER_OFFLINE")
     router = _aggregate(_raising(bug))
-    assert _raises(router.dispatch_handle, fx.increase_command(1)) is bug
+    assert _raises(fx.dispatch, router, fx.increase_command(1)) is bug
 
 
 def test_a_typed_refusal_is_answered_ok_recording_nothing():
     refusal = order_pb2.ItemOutOfStock(item="apple")
-    answer = _aggregate(_raising(Refused(refusal))).dispatch_handle(
-        fx.increase_command(1)
-    )
+    answer = fx.dispatch(_aggregate(_raising(Refused(refusal))), fx.increase_command(1))
     assert answer.WhichOneof("answer") == "refused"
     assert answer.refused == pack(refusal)
 
@@ -299,7 +328,7 @@ def test_a_failing_validation_helper_is_answered_as_a_bug_it_causes(helper, key,
     def handler(*_args):
         helper()
 
-    err = _raises(_aggregate(handler).dispatch_handle, fx.increase_command(1))
+    err = _raises(fx.dispatch, _aggregate(handler), fx.increase_command(1))
     assert (err.code, err.grpc, err.extras["cause"]) == (
         _UNHANDLED,
         GrpcCode.INTERNAL,
@@ -310,23 +339,19 @@ def test_a_failing_validation_helper_is_answered_as_a_bug_it_causes(helper, key,
 
 def test_an_interrupt_is_not_answered():
     with pytest.raises(KeyboardInterrupt):
-        _aggregate(_raising(KeyboardInterrupt())).dispatch_handle(
-            fx.increase_command(1)
-        )
+        fx.dispatch(_aggregate(_raising(KeyboardInterrupt())), fx.increase_command(1))
 
 
 # --- the router hosts one component --------------------------------------------
 
+_EVENT = EventCall(types_pb2.Cover(), types_pb2.EventPage())
+
 _DELIVERIES = {
-    "dispatch_handle": command_handler_pb2.HandleRequest(),
-    "dispatch_record": command_handler_pb2.RecordRequest(),
-    "dispatch_react": policy_pb2.ReactRequest(),
-    "dispatch_react_to_refusal": types_pb2.RefusedCommand(),
-    "dispatch_pm_react": process_manager_pb2.ProcessManagerRequest(),
-    "dispatch_pm_react_to_refusal": (
-        process_manager_pb2.ProcessManagerReactToRefusalRequest()
-    ),
-    "dispatch_project": projector_pb2.ProjectRequest(),
+    "dispatch_handle": HandleCall(types_pb2.CommandBook()),
+    "dispatch_record": RecordCall(types_pb2.ReferenceBook()),
+    "dispatch_react": _EVENT,
+    "dispatch_handle_refusal": types_pb2.RefusedCommand(),
+    "dispatch_project": _EVENT,
 }
 
 # The component kind each verb is for.
@@ -334,9 +359,7 @@ _KIND_OF = {
     "dispatch_handle": "aggregate",
     "dispatch_record": "aggregate",
     "dispatch_react": "policy",
-    "dispatch_react_to_refusal": "policy",
-    "dispatch_pm_react": "process_manager",
-    "dispatch_pm_react_to_refusal": "process_manager",
+    "dispatch_handle_refusal": "policy",
     "dispatch_project": "projector",
 }
 
@@ -345,7 +368,6 @@ def _component(kind: str):
     return {
         "aggregate": lambda: fx.counter_aggregate([]),
         "policy": lambda: fx.order_policy([]),
-        "process_manager": lambda: fx.fulfillment_pm("", sends=False),
         "projector": lambda: fx.counter_projector("counter"),
     }[kind]()
 
@@ -376,13 +398,13 @@ def test_a_closed_router_hosts_nothing_and_takes_a_component_again():
     with Router() as router:
         router.register_aggregate(fx.counter_aggregate([]))
     assert router.component is None
-    err = _raises(router.dispatch_handle, fx.increase_command(1))
+    err = _raises(fx.dispatch, router, fx.increase_command(1))
     assert err.code == "ANGZARR_REASON_NO_HANDLERS_REGISTERED"
     router.register_projector(fx.counter_projector("counter"))
     assert router.component is not None
 
 
-@pytest.mark.parametrize("kind", ["policy", "process_manager", "projector"])
+@pytest.mark.parametrize("kind", ["policy", "projector"])
 def test_a_second_component_is_refused_naming_both(kind):
     first = _component(kind)
     router = Router()

@@ -54,9 +54,9 @@ class TestEventBookW:
         assert wrapper.proto() is proto
 
     def test_next_sequence_returns_value(self) -> None:
-        """next_sequence returns the next_sequence field."""
+        """The next event's sequence is one past the last event's."""
         proto = EventBookProto()
-        proto.next_sequence.sequence = 5
+        proto.pages.add().sequence.sequence = 4
         wrapper = EventBook(proto)
         assert wrapper.next_sequence() == 5
 
@@ -360,9 +360,8 @@ class TestCommandResponseW:
     def test_events_book_returns_wrapped_event_book(self) -> None:
         """events_book returns EventBook when present."""
         proto = CommandResponseProto()
-        proto.accepted.events.next_sequence.sequence = 5
         page = proto.accepted.events.pages.add()
-        page.sequence.sequence = 1
+        page.sequence.sequence = 4
         wrapper = CommandResult(proto)
         book = wrapper.events_book()
         assert book is not None
@@ -677,10 +676,10 @@ class TestWrapperAttributeAccess:
     def test_event_book_w_delegates_proto_fields(self) -> None:
         """EventBook allows access to proto fields via wrapper."""
         proto = EventBookProto()
-        proto.next_sequence.sequence = 10
+        proto.cover.aggregate = "orders"
         wrapper = EventBook(proto)
         # Direct proto access still works
-        assert wrapper.proto().next_sequence.sequence == 10
+        assert wrapper.proto().cover.aggregate == "orders"
 
     def test_cover_w_delegates_proto_fields(self) -> None:
         """Cover allows access to proto fields via wrapper."""

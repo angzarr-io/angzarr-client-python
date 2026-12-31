@@ -14,11 +14,12 @@ from __future__ import annotations
 
 import uuid
 
+from ._ids import ROOT_NAMESPACE, natural_root
 from .error_codes import codes, keys
 from .errors import InvalidArgumentError
 
 # The fixed namespace for framework-derived roots (types.proto, derived_ids).
-ANGZARR_ROOT_NAMESPACE = uuid.UUID("d4741b1a-52cd-43cf-add1-3dbb9615510b")
+ANGZARR_ROOT_NAMESPACE = ROOT_NAMESPACE
 
 
 def compute_root(domain: str, business_key: str) -> uuid.UUID:
@@ -30,7 +31,7 @@ def compute_root(domain: str, business_key: str) -> uuid.UUID:
             codes.DOMAIN_CONTAINS_COLON,
             details={keys.DOMAIN: domain},
         )
-    return uuid.uuid5(ANGZARR_ROOT_NAMESPACE, f"{domain}:{business_key}")
+    return natural_root(domain, business_key)
 
 
 def to_proto_bytes(id: uuid.UUID) -> bytes:

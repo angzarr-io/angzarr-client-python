@@ -55,7 +55,6 @@ def test_fixture_messages_import_the_framework_from_the_package(tmp_path):
     (tmp_path / "gen" / "stale_pb2.py").write_text("")
     files = proto_build.generate_fixtures(tmp_path / "gen")
     assert {f.name for f in files} == {
-        "compensation_pb2.py",
         "counter_pb2.py",
         "order_pb2.py",
     }
@@ -91,7 +90,9 @@ def test_the_reason_args_and_the_catalog_are_generated_beside_the_reasons(tmp_pa
         == (proto_build.PROJECT_PROTO / "io/angzarr/v1/reasons.en-US.ftl").read_text()
     )
     namespace = runpy.run_path(str(tmp_path / "proto" / "io/angzarr/v1/reason_args.py"))
-    assert namespace["ARGS"]["ANGZARR_REASON_ANY_DECODE_FAILED"] == (
+    assert namespace["ARGS"]["ANGZARR_REASON_PAYLOAD_UNDECODABLE"] == (
+        "kind",
+        "type_url",
         "message_type",
         "ext_err_txt",
     )
@@ -147,10 +148,10 @@ def test_each_keys_status_is_generated_beside_its_args(tmp_path):
     # which never travels as a status.
     proto_build.generate_protos(tmp_path / "proto")
     core = runpy.run_path(str(tmp_path / "proto" / "io/angzarr/v1/reason_args.py"))
-    assert core["STATUSES"]["ANGZARR_REASON_PERSISTED_EVENT_CORRUPT"] == 15
+    assert core["STATUSES"]["ANGZARR_REASON_PAYLOAD_UNDECODABLE"] == 15
     assert core["STATUSES"]["ANGZARR_REASON_NO_COMPONENT_OF_KIND"] == 12
-    assert core["STATUSES"]["ANGZARR_REASON_EDITION_NOT_FORKED"] == 9
-    assert core["STATUSES"]["ANGZARR_REASON_MISSING_RULES_VERSION"] is None
+    assert core["STATUSES"]["ANGZARR_REASON_STREAM_ENDED"] == 9
+    assert core["STATUSES"]["ANGZARR_REASON_MISSING_PROGRAM_VERSION"] is None
     assert set(core["STATUSES"]) == set(core["ARGS"])
     embedded = runpy.run_path(
         str(tmp_path / "proto" / "io/angzarr/transport/embedded/v1/reason_args.py")
@@ -178,18 +179,18 @@ def test_a_live_key_without_its_surface_fails_the_build():
 
 def test_the_upcaster_kind_and_its_descriptor_arm_are_generated():
     # Decision 14.155: an upcaster sidecar is COMPONENT_KIND_UPCASTER and
-    # answers Describe with the descriptor's upcaster arm, its aggregate and
+    # answers Describe with the descriptor's upcaster arm, its component and
     # each rule's from and to types. Without them the host has nothing to
     # describe an upcaster with.
     from angzarr_client.proto.io.angzarr.v1 import types_pb2
 
-    assert types_pb2.ComponentKind.Name(5) == "COMPONENT_KIND_UPCASTER"
+    assert types_pb2.ComponentKind.Name(4) == "COMPONENT_KIND_UPCASTER"
     descriptor = types_pb2.ComponentDescriptor(
         name="c",
         upcaster=types_pb2.UpcasterDescriptor(
-            aggregate="a",
-            rules=[types_pb2.UpcastRule(from_type="p.v1.E", to_types=["p.v2.E"])],
+            component="c",
+            rules=[types_pb2.UpcastRule(from_type="p.v1.E", to_type="p.v2.E")],
         ),
     )
     assert descriptor.WhichOneof("kind") == "upcaster"
-    assert list(descriptor.upcaster.rules[0].to_types) == ["p.v2.E"]
+    assert descriptor.upcaster.rules[0].to_type == "p.v2.E"

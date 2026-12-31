@@ -1,24 +1,19 @@
-"""Readiness probes and health-status supervisor for runner servers.
+"""The health a component's process reports, and the readiness probes behind it.
 
-Python port of ``client-rust/main/src/readiness.rs``. Audit #68.
+``grpc.health.v1.Health`` answers under three names (angzarr-project
+docs/design/health.md sections 1 and 2):
 
-A runner exposes its readiness through ``grpc.health.v1.Health``. While
-any probe is failing, the per-kind service name reports ``NOT_SERVING``;
-once every probe is green, it flips to ``SERVING``. Probes are evaluated
-on a fixed cadence (default 30s, override via
-``ANGZARR_READINESS_PROBE_INTERVAL``) with a per-probe timeout (default
-2s, override via ``ANGZARR_READINESS_PROBE_TIMEOUT``).
+- :data:`LIVENESS_SERVICE`: restart me when it is not SERVING. SERVING from
+  the start, through a drain;
+- :data:`READINESS_SERVICE`: send me nothing while it is not SERVING. It is
+  NOT_SERVING until every probe passes, and again once shutdown begins;
+- ``""``, the overall status: NOT_SERVING whenever either is.
 
-Aggregation is binary — ``all up`` is ``SERVING``, anything else is
-``NOT_SERVING``. The health server itself always responds, so liveness
-("the process answers") and readiness ("it's safe to send traffic")
-share one wire surface and are distinguished by the response status.
-
-Async architecture (audit #68 design call): the runner runs on
-``grpc.aio.server`` so the supervisor lives as an asyncio task on the
-same event loop, mirroring Rust's tokio-async supervisor 1:1. Probes
-have ``async check() -> bool`` signatures; per-probe timeouts are
-enforced via ``asyncio.wait_for``.
+:func:`run_supervisor` evaluates the probes on a fixed cadence (30 s,
+``ANGZARR_READINESS_PROBE_INTERVAL``) with a timeout for each (2 s,
+``ANGZARR_READINESS_PROBE_TIMEOUT``) and publishes what they say to every name
+that follows readiness. Probes are ``async check() -> bool``: the supervisor is
+a task on the host's own event loop.
 """
 
 from __future__ import annotations
@@ -27,6 +22,17 @@ import abc
 import asyncio
 import logging
 import os
+
+from .proto.io.angzarr.transport.embedded.v1 import child_protocol_pb2
+
+_PROTOCOL = child_protocol_pb2.DESCRIPTOR.GetOptions().Extensions[
+    child_protocol_pb2.child_protocol
+]
+
+#: The names health is asked under, the spec's: read from the
+#: ``(child_protocol)`` option, never typed here.
+LIVENESS_SERVICE = _PROTOCOL.liveness_service
+READINESS_SERVICE = _PROTOCOL.readiness_service
 
 DEFAULT_PROBE_INTERVAL = 30.0
 """Default cadence for re-evaluating probes (seconds)."""

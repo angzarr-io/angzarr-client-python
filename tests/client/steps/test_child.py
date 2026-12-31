@@ -30,14 +30,13 @@ from pytest_bdd import given, parsers, scenarios, then, when
 
 from angzarr_client.child import SOCKET_ENV
 from angzarr_client.proto.io.angzarr.component.v1 import (
-    command_handler_pb2,
     command_handler_pb2_grpc,
     component_pb2,
     component_pb2_grpc,
 )
-from angzarr_client.router import pack
 
 from ..child_order import GATE_ENV
+from ._fakes import handle_request
 
 scenarios("parity/client/child.feature")
 
@@ -222,12 +221,9 @@ def _release(world: _World) -> None:
     )
 )
 def _handle(world: _World, aggregate: str) -> None:
-    request = command_handler_pb2.HandleRequest()
-    request.command.cover.aggregate = aggregate
-    request.command.cover.root.value = bytes(16)
-    request.command.page.payload.CopyFrom(pack(wrappers_pb2.StringValue(value="x")))
+    request = handle_request(aggregate, wrappers_pb2.StringValue(value="x"))
     stub = command_handler_pb2_grpc.CommandHandlerServiceStub(world.channel())
-    response = stub.Handle(request, timeout=10)
+    response = stub.Handle(iter([request]), timeout=10)
     assert len(response.accepted.events) == 1
 
 

@@ -597,8 +597,7 @@ class TestCorrelatedMetadata:
         assert len(correlated_metadata("x")[0]) == 2
 
     def test_proto_uuid_renders_its_text_form(self) -> None:
-        # Correlation travels as a proto UUID (CommandPage.correlation_id,
-        # Query.correlation_id); the header carries its standard text form.
+        # Correlation travels as a proto UUID (CommandPage.correlation_id); the header carries its standard text form.
         from angzarr_client.helpers import correlated_metadata
 
         u = PyUUID("0192f0c1-0000-7000-8000-00000000c0de")

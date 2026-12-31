@@ -1,8 +1,8 @@
 """ComponentHost: serves the one component registered with the router
 binding over gRPC, next to the gRPC health service.
 
-One business process hosts exactly one component (an aggregate, process
-manager, policy or projector) for its one coordinator; a second registration
+One business process hosts exactly one component (an aggregate, policy or
+projector) for its one coordinator; a second registration
 is not hosted, and the host refuses to start, naming both
 (``ANGZARR_REASON_DUPLICATE_COMPONENT``). The host knows framework concepts
 only. An application registers its component (a generated
@@ -17,8 +17,13 @@ optionally, its own gRPC services; the host exposes:
 - the component's kind service (``io.angzarr.component.v1``, decision
   14.118): ``CommandHandlerService`` (an aggregate: Handle a command,
   Record a fact; decision 14.121), ``PolicyService`` (React and
-  ReactToRefusal), ``ProcessManagerService`` (React and ReactToRefusal) or
-  ``ProjectorService`` (Project);
+  HandleRefusal) or ``ProjectorService`` (Project).
+
+What a call hands over comes in pieces, each its own message of the call's
+stream (docs/design/handler-contract.md section 9). A command's or a fact's are
+gathered, then handled; an event for a policy, a projector or an upcaster is
+answered as it comes, before the next is sent. A message has no size limit
+here: the coordinator holds what it sends and takes to its own.
 
 An upcaster is its component's sidecar, a process of its own (decision
 14.39): a host given only an upcaster (an
@@ -35,15 +40,21 @@ Dispatch is the router's. A coded failure from the router travels as its
 gRPC status, a key and an argument map, never text (decision 14.37): the
 status message is the error's code, and the ``grpc-status-details-bin``
 trailer carries a ``google.rpc.Status`` whose ``ErrorInfo`` has the code as
-its reason and the args as its metadata. Any other exception is
+its reason and the args as its metadata, and beside it the typed error itself
+(``DiagnosticList``). Any other exception is a crash, UNAVAILABLE
 ``ANGZARR_REASON_UNHANDLED_HANDLER_ERROR`` with cause
 ``ANGZARR_REASON_HANDLER_PANICKED``; its text goes to the host's log only.
 
-Health doubles as readiness: every served service (and the overall server,
-``""``) reports ``NOT_SERVING`` until the readiness supervisor has seen the
-server listening, and again once
-shutdown begins; in-flight calls then complete within the grace period. A
+Health is asked under two names and overall (:mod:`angzarr_client.readiness`),
+all registered before the server serves. Readiness, the overall server and
+every served service report ``NOT_SERVING`` until the readiness supervisor has
+seen the server listening, and again once shutdown begins; in-flight calls then
+complete within the grace period, and liveness, ``SERVING`` until then, ends. A
 Unix-socket host removes its socket file on shutdown.
+
+A coordinator that watches a component over a network pings it while a call is
+open (docs/design/liveness.md section 3), so the server permits a ping every 30
+seconds, a third under the 45 between two of the coordinator's.
 
 The host runs its asyncio gRPC server on a private event-loop thread, so it
 is used from ordinary synchronous code: ``start()`` / ``stop()``, or
@@ -79,15 +90,19 @@ from .proto.io.angzarr.component.v1 import (
     component_pb2_grpc,
     policy_pb2,
     policy_pb2_grpc,
-    process_manager_pb2,
-    process_manager_pb2_grpc,
     projector_pb2,
     projector_pb2_grpc,
     upcaster_pb2,
     upcaster_pb2_grpc,
 )
 from .proto.io.angzarr.v1 import reason_args
-from .readiness import Probe, TransportProbe, TransportSignal
+from .readiness import (
+    LIVENESS_SERVICE,
+    READINESS_SERVICE,
+    Probe,
+    TransportProbe,
+    TransportSignal,
+)
 from .server import get_transport_config
 
 if TYPE_CHECKING:
@@ -100,6 +115,17 @@ _NOT_SERVING = health_pb2.HealthCheckResponse.NOT_SERVING
 _STATUS_DETAILS_KEY = "grpc-status-details-bin"
 _STATUS_BY_CODE = {status.value[0]: status for status in grpc.StatusCode}
 
+# How often a coordinator may ping this server, in milliseconds.
+_PERMITTED_PING_MS = 30_000
+
+_SERVER_OPTIONS = (
+    ("grpc.max_send_message_length", -1),
+    ("grpc.max_receive_message_length", -1),
+    ("grpc.keepalive_permit_without_calls", 1),
+    ("grpc.http2.min_ping_interval_without_data_ms", _PERMITTED_PING_MS),
+    ("grpc.http2.min_recv_ping_interval_without_data_ms", _PERMITTED_PING_MS),
+)
+
 COMMAND_HANDLER_SERVICE = command_handler_pb2.DESCRIPTOR.services_by_name[
     "CommandHandlerService"
 ].full_name
@@ -107,9 +133,6 @@ COMPONENT_SERVICE = component_pb2.DESCRIPTOR.services_by_name[
     "ComponentService"
 ].full_name
 POLICY_SERVICE = policy_pb2.DESCRIPTOR.services_by_name["PolicyService"].full_name
-PROCESS_MANAGER_SERVICE = process_manager_pb2.DESCRIPTOR.services_by_name[
-    "ProcessManagerService"
-].full_name
 PROJECTOR_SERVICE = projector_pb2.DESCRIPTOR.services_by_name[
     "ProjectorService"
 ].full_name
@@ -121,7 +144,6 @@ FRAMEWORK_SERVICES = (
     COMPONENT_SERVICE,
     COMMAND_HANDLER_SERVICE,
     POLICY_SERVICE,
-    PROCESS_MANAGER_SERVICE,
     PROJECTOR_SERVICE,
     UPCASTER_SERVICE,
 )
@@ -152,25 +174,55 @@ class _Dispatcher:
         self._log = logger
 
     async def call(self, context, fn: Callable, request):
-        from .router import CodedError
-
+        """``fn(request)`` on the pool, its failure the call's."""
         loop = asyncio.get_running_loop()
         try:
             return await loop.run_in_executor(self._executor, fn, request)
-        except CodedError as exc:
+        except Exception as exc:  # noqa: BLE001 - every failure is answered, coded
+            await self._abort(context, exc)
+
+    async def gathered(self, context, requests, dispatch: Callable):
+        """``dispatch`` of a whole stream, answered once: a command's or a
+        fact's."""
+        parts = [part async for part in requests]
+        return await self.call(context, dispatch, parts)
+
+    async def each(self, context, requests, answer: Callable):
+        """``answer`` of each message of a stream as it comes, before the next
+        is taken; a message it answers None is not answered."""
+        async for request in requests:
+            response = await self.call(context, answer, request)
+            if response is not None:
+                yield response
+
+    async def _abort(self, context, exc: Exception) -> None:
+        """End the call with ``exc``. One that is not coded is a crash of the
+        transport edge's own, answered as any crash; what escaped stays in the
+        host's log."""
+        from .router import CodedError
+        from .router.errors import panicked
+
+        if isinstance(exc, CodedError):
             failure = exc
-        # The transport edge reports every other failure as a coded INTERNAL;
-        # what escaped stays in the host's log.
-        except Exception as exc:  # noqa: BLE001
+        else:
             self._log.error("dispatch_failed", error=str(exc))
-            failure = CodedError(
-                codes.ANGZARR_REASON_UNHANDLED_HANDLER_ERROR,
-                None,
-                {reason_args.CAUSE: codes.ANGZARR_REASON_HANDLER_PANICKED},
-            )
+            failure = panicked()
         details = failure.status().SerializeToString()
         context.set_trailing_metadata(((_STATUS_DETAILS_KEY, details),))
         await context.abort(grpc_status_code(failure.grpc), failure.code)
+
+
+def _each_event(dispatch: Callable) -> Callable:
+    """``dispatch`` of each event of one stream, whose cover comes first."""
+    from .router import Delivery
+
+    delivery = Delivery()
+
+    def answer(request):
+        event = delivery.take(request)
+        return None if event is None else dispatch(event)
+
+    return answer
 
 
 class _CommandHandlerServicer(command_handler_pb2_grpc.CommandHandlerServiceServicer):
@@ -178,14 +230,22 @@ class _CommandHandlerServicer(command_handler_pb2_grpc.CommandHandlerServiceServ
         self._router = router
         self._dispatcher = dispatcher
 
-    async def Handle(self, request, context):
-        return await self._dispatcher.call(
-            context, self._router.dispatch_handle, request
+    async def Handle(self, request_iterator, context):
+        from .router import HandleCall
+
+        return await self._dispatcher.gathered(
+            context,
+            request_iterator,
+            lambda parts: self._router.dispatch_handle(HandleCall.gathered(parts)),
         )
 
-    async def Record(self, request, context):
-        return await self._dispatcher.call(
-            context, self._router.dispatch_record, request
+    async def Record(self, request_iterator, context):
+        from .router import RecordCall
+
+        return await self._dispatcher.gathered(
+            context,
+            request_iterator,
+            lambda parts: self._router.dispatch_record(RecordCall.gathered(parts)),
         )
 
 
@@ -202,30 +262,18 @@ class _PolicyServicer(policy_pb2_grpc.PolicyServiceServicer):
         self._router = router
         self._dispatcher = dispatcher
 
-    async def React(self, request, context):
-        return await self._dispatcher.call(
-            context, self._router.dispatch_react, request
-        )
+    async def React(self, request_iterator, context):
+        answer = _each_event(self._router.dispatch_react)
+        async for response in self._dispatcher.each(context, request_iterator, answer):
+            yield response
 
-    async def ReactToRefusal(self, request, context):
-        return await self._dispatcher.call(
-            context, self._router.dispatch_react_to_refusal, request
-        )
+    async def HandleRefusal(self, request_iterator, context):
+        from .router.calls import one_refusal
 
-
-class _ProcessManagerServicer(process_manager_pb2_grpc.ProcessManagerServiceServicer):
-    def __init__(self, router, dispatcher: _Dispatcher) -> None:
-        self._router = router
-        self._dispatcher = dispatcher
-
-    async def React(self, request, context):
-        return await self._dispatcher.call(
-            context, self._router.dispatch_pm_react, request
-        )
-
-    async def ReactToRefusal(self, request, context):
-        return await self._dispatcher.call(
-            context, self._router.dispatch_pm_react_to_refusal, request
+        return await self._dispatcher.gathered(
+            context,
+            request_iterator,
+            lambda parts: self._router.dispatch_handle_refusal(one_refusal(parts)),
         )
 
 
@@ -234,10 +282,10 @@ class _ProjectorServicer(projector_pb2_grpc.ProjectorServiceServicer):
         self._router = router
         self._dispatcher = dispatcher
 
-    async def Project(self, request, context):
-        return await self._dispatcher.call(
-            context, self._router.dispatch_project, request
-        )
+    async def Project(self, request_iterator, context):
+        answer = _each_event(self._router.dispatch_project)
+        async for response in self._dispatcher.each(context, request_iterator, answer):
+            yield response
 
 
 class _UpcasterServicer(upcaster_pb2_grpc.UpcasterServiceServicer):
@@ -245,8 +293,11 @@ class _UpcasterServicer(upcaster_pb2_grpc.UpcasterServiceServicer):
         self._upcaster = upcaster
         self._dispatcher = dispatcher
 
-    async def Upcast(self, request, context):
-        return await self._dispatcher.call(context, self._upcaster.dispatch, request)
+    async def Upcast(self, request_iterator, context):
+        async for response in self._dispatcher.each(
+            context, request_iterator, self._upcaster.answer
+        ):
+            yield response
 
 
 class _RecordingHealth(health_aio.HealthServicer):
@@ -327,13 +378,6 @@ class ComponentHost:
         """Register a policy's dispatch table and its descriptor; serves
         PolicyService."""
         return self._add(dispatch, descriptor, "policy", POLICY_SERVICE)
-
-    def add_process_manager(self, dispatch, descriptor) -> ComponentHost:
-        """Register a process manager's dispatch table and its descriptor;
-        serves ProcessManagerService (decision 14.118)."""
-        return self._add(
-            dispatch, descriptor, "process_manager", PROCESS_MANAGER_SERVICE
-        )
 
     def add_projector(self, dispatch, descriptor) -> ComponentHost:
         """Register a projector's dispatch table and its descriptor; serves
@@ -452,9 +496,10 @@ class ComponentHost:
         return self.address
 
     def stop(self, grace: float | None = 5.0) -> None:
-        """Stop serving: every health status turns NOT_SERVING, new calls are
-        refused, in-flight calls complete within ``grace`` seconds, a Unix
-        socket file is removed and an owned router is closed. Idempotent."""
+        """Stop serving: readiness and all that follow it turn NOT_SERVING,
+        new calls are refused, in-flight calls complete within ``grace``
+        seconds, then liveness ends, a Unix socket file is removed and an owned router is closed. Idempotent.
+        """
         if self._stopped.is_set():
             return
         if self._loop is None:
@@ -525,6 +570,11 @@ class ComponentHost:
             return []
         return list(self._health.history.get(service, []))
 
+    def _following_readiness(self) -> list[str]:
+        """The names whose status is readiness: its own, the overall server's
+        (liveness is SERVING while the server serves) and each service's."""
+        return [READINESS_SERVICE, "", *self.services]
+
     # --- event-loop side -----------------------------------------------
 
     async def _start(self, address: str) -> str:
@@ -532,7 +582,7 @@ class ComponentHost:
             max_workers=self._max_workers, thread_name_prefix="angzarr-dispatch"
         )
         dispatcher = _Dispatcher(self._executor, self._log)
-        server = grpc.aio.server()
+        server = grpc.aio.server(options=_SERVER_OPTIONS)
         router = self.router
         if COMPONENT_SERVICE in self.services:
             component_pb2_grpc.add_ComponentServiceServicer_to_server(
@@ -547,10 +597,6 @@ class ComponentHost:
             policy_pb2_grpc.add_PolicyServiceServicer_to_server(
                 _PolicyServicer(router, dispatcher), server
             )
-        if self._kind == PROCESS_MANAGER_SERVICE:
-            process_manager_pb2_grpc.add_ProcessManagerServiceServicer_to_server(
-                _ProcessManagerServicer(router, dispatcher), server
-            )
         if self._kind == PROJECTOR_SERVICE:
             projector_pb2_grpc.add_ProjectorServiceServicer_to_server(
                 _ProjectorServicer(router, dispatcher), server
@@ -564,8 +610,8 @@ class ComponentHost:
 
         health = _RecordingHealth()
         health_pb2_grpc.add_HealthServicer_to_server(health, server)
-        names = ["", *self.services]
-        for name in names:
+        await health.set(LIVENESS_SERVICE, _SERVING)
+        for name in self._following_readiness():
             await health.set(name, _NOT_SERVING)
         self._health = health
 
@@ -586,7 +632,7 @@ class ComponentHost:
             readiness.run_supervisor(
                 probes=probes,
                 health_servicer=health,
-                service_names=names,
+                service_names=self._following_readiness(),
                 interval=interval,
                 timeout=timeout,
             )
@@ -601,10 +647,12 @@ class ComponentHost:
             except asyncio.CancelledError:
                 pass
         if self._health is not None:
-            for name in ["", *self.services]:
+            for name in self._following_readiness():
                 await self._health.set(name, _NOT_SERVING)
         if self._server is not None:
             await self._server.stop(grace)
+        if self._health is not None:
+            await self._health.set(LIVENESS_SERVICE, _NOT_SERVING)
         if self._executor is not None:
             self._executor.shutdown(wait=True)
         if self._socket_path and os.path.exists(self._socket_path):

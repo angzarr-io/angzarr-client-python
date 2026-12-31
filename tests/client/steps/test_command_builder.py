@@ -20,20 +20,22 @@ from pytest_bdd import given, parsers, scenarios, then, when
 from angzarr_client._pb import (
     CommandBook,
     CommandResult,
+    Cover,
     EventBook,
-    Sequence,
+    ReferenceBook,
 )
 from angzarr_client.builder import CommandBuilder
 from angzarr_client.client import CommandHandlerClient
 from angzarr_client.error_codes import codes
 from angzarr_client.errors import ClientError
-from angzarr_client.helpers import full_type_url
+from angzarr_client.helpers import full_type_url, uuid_to_proto
 from angzarr_client.proto.io.angzarr.transport.distributed.v1 import (
     command_handler_pb2 as coordinator_pb2,
 )
 from tests.fixtures import CreateOrder
+from tests.marked import AddItem, RecordPriceSeen, RecordShipmentDispatch
 
-from ._fakes import RecordingStub, correlation_for
+from ._fakes import RecordingStub
 
 scenarios("parity/client/command_builder.feature")
 
@@ -61,7 +63,9 @@ class _Recipe:
     domain: str = ""
     # None -> client.command_new (auto-generated root).
     root: uuid.UUID | None = None
-    # A scenario label, sent as its UUID (correlation_for).
+    # The command's id, the caller's; None names none.
+    id: str | None = "0192f3a4-5b6c-7d8e-9f01-23456789ab00"
+    # A UUID's text form.
     correlation_id: str | None = None
     # (type_url, message) passed to with_command.
     command: tuple[str, Message] | None = None
@@ -79,8 +83,10 @@ def _apply(client: CommandHandlerClient, r: _Recipe) -> CommandBuilder:
         if r.root is not None
         else client.command_new(r.domain)
     )
+    if r.id is not None:
+        b = b.with_id(r.id)
     if r.correlation_id is not None:
-        b = b.with_correlation_id(correlation_for(r.correlation_id))
+        b = b.with_correlation_id(r.correlation_id)
     if r.command is not None:
         b = b.with_command(*r.command)
     if r.type_url is not None:
@@ -95,7 +101,7 @@ def _apply(client: CommandHandlerClient, r: _Recipe) -> CommandBuilder:
 def _canned_response() -> CommandResult:
     return CommandResult(
         accepted=coordinator_pb2.Accepted(
-            events=EventBook(next_sequence=Sequence(sequence=42))
+            events=EventBook(cover=Cover(aggregate="orders"))
         )
     )
 
@@ -151,6 +157,14 @@ def _given_mock_client(state: _World) -> None:
     state.client = CommandHandlerClient.from_stub(state.stub)
 
 
+@given(
+    "each command is built with an id of the caller's, "
+    "where a scenario says nothing else"
+)
+def _given_ids(state: _World) -> None:
+    assert state.recipe.id is not None
+
+
 @given("a CommandHandlerClient implementation")
 def _given_client_impl(state: _World) -> None:
     state.client = CommandHandlerClient.from_stub(RecordingStub())
@@ -199,17 +213,6 @@ def _when_set_payload(state: _World) -> None:
 @when(parsers.parse("I set the expected sequence to {seq:d}"))
 def _when_set_sequence(state: _World, seq: int) -> None:
     state.recipe.expected_sequence = seq
-
-
-@when(parsers.parse('I build one command for aggregate "{domain}"'))
-def _when_build_one(state: _World, domain: str) -> None:
-    state.client = state.client or CommandHandlerClient.from_stub(state.stub)
-    state.recipe = _Recipe(
-        domain=domain,
-        root=uuid.uuid4(),
-        command=(full_type_url(CreateOrder), _create_order()),
-    )
-    state.build()
 
 
 @when("I set the command type and payload")
@@ -342,7 +345,8 @@ def _when_fluent_chain(state: _World) -> None:
     state.recipe = _Recipe(
         domain="orders",
         root=uuid.uuid4(),
-        correlation_id="trace-456",
+        id="0192f3a4-5b6c-7d8e-9f01-23456789ab03",
+        correlation_id="0192f3a4-5b6c-7d8e-9f01-23456789ab02",
         command=(full_type_url(CreateOrder), _create_order()),
         expected_sequence=3,
     )
@@ -355,7 +359,8 @@ def _then_chained_values(state: _World) -> None:
     r = state.recipe
     assert book.cover.aggregate == r.domain
     assert bytes(book.cover.root.value) == r.root.bytes
-    assert bytes(book.page.correlation_id.value) == correlation_for("trace-456").bytes
+    assert book.page.command_id.value == uuid.UUID(r.id).bytes
+    assert book.page.correlation_id.value == uuid.UUID(r.correlation_id).bytes
     assert book.page.client.handling.expected_sequence.sequence == 3
     assert book.page.payload.type_url == r.command[0]
 
@@ -374,7 +379,7 @@ def _then_no_correlation(state: _World) -> None:
 
 @then(parsers.parse('the built command should have correlation ID "{expected}"'))
 def _then_correlation_id(state: _World, expected: str) -> None:
-    assert state.book().page.correlation_id.value == correlation_for(expected).bytes
+    assert state.book().page.correlation_id.value == uuid.UUID(expected).bytes
 
 
 @then("building should fail")
@@ -450,3 +455,111 @@ def _then_receive_builder_for_domain_and_root(state: _World) -> None:
     book = state.book()
     assert book.cover.aggregate == state.recipe.domain
     assert uuid.UUID(bytes=_root_bytes(book)).version == 4
+
+
+# ---------------------------------------------------------------------------
+# A message's id (C-2150, C-2151)
+# ---------------------------------------------------------------------------
+
+_ID = uuid.UUID("0192f3a4-5b6c-7d8e-9f01-23456789ab05")
+_ORDER = uuid.UUID("0192a6b0-0000-7000-8000-000000000001")
+
+
+def _add_item(client: CommandHandlerClient, id: uuid.UUID | None) -> None:
+    builder = client.command("order", _ORDER).with_command(
+        "/shop.v1.AddItem", AddItem()
+    )
+    (builder if id is None else builder.with_id(id)).execute()
+
+
+def _record(message: Message):
+    """How a caller records ``message``, with ``id`` or with none."""
+
+    def record(client: CommandHandlerClient, id: uuid.UUID | None) -> None:
+        fact = ReferenceBook()
+        fact.cover.aggregate = "order"
+        fact.cover.root.CopyFrom(uuid_to_proto(_ORDER))
+        fact.page.external.SetInParent()
+        fact.page.payload.Pack(message, type_url_prefix="")
+        if id is not None:
+            fact.page.fact_id.CopyFrom(uuid_to_proto(id))
+        client.record(fact)
+
+    return record
+
+
+_MESSAGES = {
+    "an AddItem command": _add_item,
+    "a RecordShipmentDispatch fact, whose type marks no parts of an id": _record(
+        RecordShipmentDispatch(shipment="s-1")
+    ),
+    "a RecordPriceSeen fact, whose type marks shop and day as the parts of its id": (
+        _record(RecordPriceSeen(shop="north", day=3, cents=250))
+    ),
+}
+
+
+def _sent_ids(state: _World) -> list[bytes]:
+    pages = [sent.page for _, sent, _ in state.stub.calls]
+    return [(p.fact_id if hasattr(p, "fact_id") else p.command_id).value for p in pages]
+
+
+@given(
+    parsers.parse("{message}, and a caller in {language} who names no id for it"),
+    target_fixture="message",
+)
+def _given_no_id(message: str, language: str):
+    assert language == "Python", "a row of another language"
+    return _MESSAGES[message]
+
+
+@when("the caller builds and sends it")
+def _when_built_and_sent(state: _World, message) -> None:
+    try:
+        message(state.client, None)
+    except ClientError as e:
+        state.build_error = e
+
+
+@then("it is refused where it is built, naming the id, and nothing is sent")
+def _then_refused_naming_the_id(state: _World) -> None:
+    assert isinstance(state.build_error, ClientError)
+    named = {codes.COMMAND_ID_MISSING, codes.FACT_ID_MISSING}
+    assert state.build_error.code in named
+    assert state.stub.calls == []
+
+
+@then("it is sent, and carries no id")
+def _then_sent_with_no_id_of_its_callers(state: _World) -> None:
+    # No id that anyone chose: only the one made from the marked parts, by the
+    # rule that every client library makes it by (identity-and-streams.md 3.3,
+    # whose example this is).
+    assert state.build_error is None
+    (sent,) = [request for _, request, _ in state.stub.calls]
+    assert sent.page.external.external_id == ""
+    made = uuid.UUID("33ecc2df-174d-5372-8d49-102a75d4ef63")
+    assert _sent_ids(state) == [made.bytes]
+
+
+@given(
+    parsers.parse("a caller who builds {message} with an id of its own, and sends it"),
+    target_fixture="message",
+)
+def _given_own_id(state: _World, message: str):
+    _MESSAGES[message](state.client, _ID)
+    return _MESSAGES[message]
+
+
+@when(
+    "the caller sends the same message again, and then builds one anew "
+    "with that id and sends it"
+)
+def _when_sent_again(state: _World, message) -> None:
+    method, sent, _ = state.stub.calls[0]
+    getattr(state.client, method.lower())(sent)
+    message(state.client, _ID)
+
+
+@then("all three carry the id that the caller named")
+def _then_all_three(state: _World) -> None:
+    assert _sent_ids(state) == [_ID.bytes] * 3

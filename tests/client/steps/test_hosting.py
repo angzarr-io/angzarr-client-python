@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import pathlib
 import threading
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 import grpc
@@ -21,15 +22,15 @@ from pytest_bdd import given, parsers, scenarios, then, when
 
 from angzarr_client import ComponentHost, ConfigurationError, describe
 from angzarr_client.proto.io.angzarr.component.v1 import (
-    command_handler_pb2,
     command_handler_pb2_grpc,
 )
 from angzarr_client.router import (
     AggregateDispatch,
     Rebuilder,
     Router,
-    pack,
 )
+
+from ._fakes import handle_request
 
 # The build version the hosts declare (ComponentHost(program_version=...)).
 TEST_PROGRAM_VERSION = "0.0.0+test"
@@ -111,12 +112,8 @@ def _aggregate(
     return dispatch
 
 
-def _command(domain: str, text: str) -> command_handler_pb2.HandleRequest:
-    request = command_handler_pb2.HandleRequest()
-    request.command.cover.aggregate = domain
-    request.command.cover.root.value = bytes(16)
-    request.command.page.payload.CopyFrom(pack(wrappers_pb2.StringValue(value=text)))
-    return request
+def _command(domain: str, text: str) -> Iterator:
+    return iter([handle_request(domain, wrappers_pb2.StringValue(value=text))])
 
 
 def _new_host(

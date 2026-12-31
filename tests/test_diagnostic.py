@@ -23,6 +23,7 @@ from angzarr_client.proto.io.angzarr.transport.embedded.v1 import (
 )
 from angzarr_client.proto.io.angzarr.v1 import reason_args, reasons_pb2
 from angzarr_client.router import GrpcCode
+from angzarr_client.router import errors as router_errors
 
 _VARIABLE = re.compile(r"\$([A-Za-z][A-Za-z0-9_-]*)")
 
@@ -156,7 +157,7 @@ def test_render_uses_the_catalogs_and_falls_back_to_the_text():
     assert diagnostic.render("COMMAND_PAYLOAD_MISSING") == "command payload not set"
     assert diagnostic.render("NOT_A_CODE", {"a": "b c"}) == 'NOT_A_CODE a="b c"'
     assert diagnostic.render("ANGZARR_REASON_DUPLICATE_COMPONENT") == (
-        "a router hosts one component: register the other in its own"
+        'component "{$refused}" cannot be registered beside "{$registered}": a router hosts one component, and a runtime one component of a name'
     )
 
 
@@ -200,6 +201,21 @@ def test_the_client_catalog_holds_every_own_code_and_no_other():
     assert set(own) == _own_codes()
 
 
+def test_the_routers_own_keys_are_the_clients_codes():
+    # The router imports no client module, so it writes its own keys itself:
+    # one that the catalog spells otherwise would reach a caller as a bare key.
+    written = {
+        value
+        for name, value in vars(router_errors).items()
+        if name.isupper() and isinstance(value, str) and value not in _ARGS
+    }
+    assert {"ANSWER_UNWRITTEN", "UNKNOWN_EDITION", "CALL_NOT_WHOLE"} <= written
+    assert {key for key in written if hasattr(codes, key)} <= _own_codes()
+    assert {codes.ANSWER_UNWRITTEN, codes.UNKNOWN_EDITION, codes.CALL_NOT_WHOLE} <= (
+        written
+    )
+
+
 def test_no_own_code_is_a_framework_key():
     own = diagnostic._catalog(diagnostic.CLIENT_CATALOG)
     assert not set(own) & set(_live_keys())
@@ -233,8 +249,7 @@ def test_every_key_declares_a_status_or_is_a_readiness_refusal():
     assert {s for s in status.values() if s is not None} <= set(GrpcCode)
 
 
-# Decisions 14.155 and 14.156 add keys 50 to 56: the coordinator's checks of
-# an upcaster sidecar's descriptor (readiness refusals, no status), a busy or
+# The coordinator's checks of an upcaster sidecar's descriptor (readiness refusals, no status), a busy or
 # stopped component (UNAVAILABLE) and a passed deadline (DEADLINE_EXCEEDED,
 # which this client raises for its own timeout too). Each must reach the
 # client with its number, its args, its status and its English, or a caller
@@ -243,28 +258,28 @@ def test_every_key_declares_a_status_or_is_a_readiness_refusal():
     ("number", "key", "args", "status"),
     [
         (
-            50,
+            39,
             "ANGZARR_REASON_UPCASTER_NOT_ITS_COMPONENT",
-            ("component", "aggregate", "described_component", "described_aggregate"),
+            ("component", "described_component"),
             None,
         ),
         (
-            51,
+            40,
             "ANGZARR_REASON_UPCAST_FROM_CURRENT_TYPE",
             ("component", "from_type"),
             None,
         ),
-        (52, "ANGZARR_REASON_UPCAST_RULE_DUPLICATE", ("component", "from_type"), None),
+        (41, "ANGZARR_REASON_UPCAST_RULE_DUPLICATE", ("component", "from_type"), None),
         (
-            53,
+            42,
             "ANGZARR_REASON_UPCAST_CHAIN_NOT_CURRENT",
             ("component", "from_type", "to_type"),
             None,
         ),
-        (54, "ANGZARR_REASON_COMPONENT_BUSY", ("component",), GrpcCode.UNAVAILABLE),
-        (55, "ANGZARR_REASON_COMPONENT_STOPPED", ("component",), GrpcCode.UNAVAILABLE),
+        (43, "ANGZARR_REASON_COMPONENT_BUSY", ("component",), GrpcCode.UNAVAILABLE),
+        (44, "ANGZARR_REASON_COMPONENT_STOPPED", ("component",), GrpcCode.UNAVAILABLE),
         (
-            56,
+            45,
             "ANGZARR_REASON_DEADLINE_PASSED",
             ("deadline",),
             GrpcCode.DEADLINE_EXCEEDED,

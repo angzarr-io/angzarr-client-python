@@ -27,7 +27,6 @@ from pytest_bdd import given, parsers, scenarios, then, when
 from angzarr_client._pb import (
     CommandResult,
     Cover,
-    EventBook,
     EventPage,
     Sequence,
 )
@@ -39,9 +38,8 @@ from angzarr_client.helpers import (
     type_name_from_url,
     unpack,
 )
-from angzarr_client.proto.io.angzarr.component.v1 import projector_pb2
 from angzarr_client.proto.io.angzarr.v1 import types_pb2
-from angzarr_client.router import ProjectorDispatch
+from angzarr_client.router import EventCall, ProjectorDispatch
 
 scenarios("parity/client/event_decoding.feature")
 
@@ -141,15 +139,15 @@ def _then_no_payload_reference(state: _State) -> None:
 
 
 @given(
-    "a stream whose pages are an EditionCreated in the meta_event arm, "
-    "then an OrderCreated in the event arm"
+    "a stream whose pages are an OrderCreated in the event arm, "
+    "then a StreamEnded in the meta_event arm"
 )
-def _given_meta_then_event(state: _State) -> None:
-    meta = EventPage(sequence=Sequence(sequence=0))
-    meta.meta_event.created.SetInParent()
-    order = EventPage(sequence=Sequence(sequence=1))
+def _given_event_then_meta(state: _State) -> None:
+    order = EventPage(sequence=Sequence(sequence=0))
     order.event.CopyFrom(pack_order_created())
-    state.events_list = [meta, order]
+    meta = EventPage(sequence=Sequence(sequence=1))
+    meta.meta_event.ended.SetInParent()
+    state.events_list = [order, meta]
 
 
 def pack_order_created() -> ProtoAny:
@@ -171,9 +169,13 @@ def _when_library_hands_events(state: _State) -> None:
         .on_event(
             "orders.OrderCreated", lambda _proj, event, _ctx: handed.append(event)
         )
+        # The end of a stream has a function of its own, which is handed no event
+        # of the business: here one that has nothing to do.
+        .on_event("io.angzarr.v1.StreamEnded", lambda _proj, _event, _ctx: None)
     )
-    book = EventBook(cover=Cover(aggregate="orders"), pages=state.events_list)
-    projector.project(projector_pb2.ProjectRequest(events=book))
+    cover = Cover(aggregate="orders")
+    for page in state.events_list:
+        projector.project(EventCall(cover, page))
     state.decoded_msg = handed
 
 
@@ -184,9 +186,9 @@ def _then_handed_order_created_only(state: _State) -> None:
     assert [event.type_url for event in handed] == ["/orders.OrderCreated"]
 
 
-@then("decoding the EditionCreated page as OrderCreated should return None/null")
+@then("decoding the StreamEnded page as OrderCreated should return None/null")
 def _then_meta_page_decodes_to_none(state: _State) -> None:
-    meta = state.events_list[0]
+    meta = state.events_list[1]
     assert meta.WhichOneof("body") == "meta_event"
     cls = _message_class("orders", "OrderCreated")
     assert decode_event(meta, "orders.OrderCreated", cls) is None
@@ -207,22 +209,6 @@ def _given_valid_bytes(state: _State) -> None:
 @given(parsers.parse("an EventPage at sequence {seq:d}"))
 def _given_event_page_at_sequence(state: _State, seq: int) -> None:
     state.current_event = _make_event_page(sequence=seq)
-
-
-@given("an EventPage with timestamp")
-def _given_event_page_with_timestamp(state: _State) -> None:
-    state.current_event = _make_event_page(has_timestamp=True)
-
-
-@given("an EventPage with Event payload")
-def _given_event_page_with_event_payload(state: _State) -> None:
-    state.current_event = _make_event_page(payload_variant="event")
-
-
-@given(parsers.parse('an event with type_url ending in "{suffix}"'))
-def _given_event_with_suffix(state: _State, suffix: str) -> None:
-    # Synthetic type URL that ends with the requested suffix.
-    state.current_event = _make_event_page(type_url=f"/myapp.events.{suffix}")
 
 
 @given("events with type_urls:")
@@ -406,15 +392,6 @@ def _when_match_against(state: _State, pattern: str) -> None:
     state.match_result = _matches(state.current_event.event.type_url, pattern)
 
 
-@when(parsers.parse('I match against suffix "{suffix}"'))
-def _when_match_suffix(state: _State, suffix: str) -> None:
-    """Suffix match — production's `type_name_from_url` extracts the
-    suffix; we then check string equality."""
-    assert state.current_event is not None
-    extracted = type_name_from_url(state.current_event.event.type_url)
-    state.match_result = extracted == suffix or extracted.endswith("." + suffix)
-
-
 @when("I decode the payload bytes")
 def _when_decode_payload_bytes(state: _State) -> None:
     assert state.current_event is not None
@@ -521,16 +498,6 @@ def _then_should_get_order_created(state: _State) -> None:
     assert state.decoded_msg.DESCRIPTOR.full_name == "orders.OrderCreated"
 
 
-@then("the full type_url prefix should be ignored")
-def _then_prefix_ignored(state: _State) -> None:
-    """The cucumber feature claims the prefix is ignored when matching by
-    suffix. Production code does NOT actually do this — see finding #25."""
-    # Permissive assertion: either decoding succeeded (suffix-tolerant)
-    # OR it returned None (full-name strict). The strictness divergence
-    # is logged elsewhere; this step just confirms no crash.
-    assert state.decoded_msg is not None or state.decode_is_none
-
-
 @then("decoding should return None/null")
 def _then_decoding_returns_none(state: _State) -> None:
     assert state.decode_is_none
@@ -572,11 +539,6 @@ def _then_event_contains_any(state: _State) -> None:
 @then("the match should succeed")
 def _then_match_succeeds(state: _State) -> None:
     assert state.match_result
-
-
-@then("the match should fail")
-def _then_match_fails(state: _State) -> None:
-    assert not state.match_result
 
 
 @then("only the v1 event should match")

@@ -16,10 +16,12 @@ Every outcome with no business answer is a :class:`~.errors.CodedError`.
 
 It never upcasts (14.39), loads a snapshot (14.40), admits, deduplicates,
 judges an expected sequence or a conflict (14.122), or guards an envelope
-(14.42). An AGGREGATE_HANDLES command's window is handed to its handler as
-:attr:`~.context.CommandContext.window`. A process manager is an event
-handler, not an aggregate (decision 14.118): it is
-:class:`~.process_manager.ProcessManagerDispatch`.
+(14.42), but for two things that business code must never be handed: an input
+on an edition, and one whose ``(root)`` field names another stream than the one
+it was sent to (component-options.md section 15). An AGGREGATE_HANDLES
+command's window is handed to its handler as
+:attr:`~.context.CommandContext.window`. An aggregate that declares no state
+(a :class:`Rebuilder` with no factory) answers none.
 """
 
 from __future__ import annotations
@@ -29,9 +31,11 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 from google.protobuf import any_pb2
+from google.protobuf.message import Message
 
 from ..proto.io.angzarr.component.v1 import command_handler_pb2 as cpb
 from ..proto.io.angzarr.v1 import types_pb2
+from .calls import HandleCall, History, RecordCall
 from .context import (
     Applier,
     CommandContext,
@@ -39,12 +43,14 @@ from .context import (
     PageContext,
     as_any,
     call,
-    call_command,
+    call_input,
     command_context,
     emitted_pages,
     fact_context,
-    field_of,
     fold,
+    known_edition,
+    readable,
+    readable_history,
     start_state,
     type_name,
 )
@@ -58,6 +64,7 @@ from .errors import (
     pack,
     unknown_type,
 )
+from .root import check_stream
 
 # A continuation step: run on the state with every earlier event of the
 # decision folded in, it answers an Emit (or a list of events) of its own.
@@ -127,9 +134,10 @@ class Rebuilder:
     factory and one applier per fully-qualified event type. The state's
     codec is the state message's own protobuf encoding: a delivered starting
     state is decoded into it, and every answer carries it packed (decision
-    14.12)."""
+    14.12). With no factory it is an aggregate's that declares no state: its
+    handlers are handed None, and its answers carry none (14.170)."""
 
-    factory: Callable[[], object]
+    factory: Callable[[], object] = lambda: None
     appliers: dict[str, Applier] = field(default_factory=dict)
 
     def apply(
@@ -145,15 +153,12 @@ class Rebuilder:
         self.appliers[full_name] = thunk
         return self
 
-    def rebuild(self, history):
-        """The state ``history`` (an EventBook, or None) folds to: its live
-        starting state, else fresh state, then every live page in order
-        (:class:`~.context.Live`)."""
-        if history is None:
-            return self.factory()
+    def rebuild(self, history: History):
+        """The state ``history`` folds to: its live starting state, else fresh
+        state, then every live page in order (:class:`~.context.Live`)."""
         live = Live.of(history)
         state = start_state(self.factory, live.snapshot)
-        fold(state, live.pages, field_of(history, "cover"), self.appliers, FOLD_FAILED)
+        fold(state, live.pages, history.cover, self.appliers, FOLD_FAILED)
         return state
 
     def apply_emitted(self, state, events, cover, next_seq: int, meta) -> None:
@@ -207,38 +212,49 @@ class AggregateDispatch:
         self.program_version = version
         return self
 
-    def handle(self, request: cpb.HandleRequest) -> cpb.HandleResponse:
+    def handle(self, delivery: HandleCall) -> cpb.HandleResponse:
         """``CommandHandlerService.Handle``: accepted with the events and the
         state after them, or refused with the typed refusal."""
-        payload = request.command.page.payload
-        thunk = self.commands.get(type_name(payload.type_url))
-        if thunk is None:
-            raise unknown_type(UNKNOWN_COMMAND_TYPE, payload.type_url)
-        ctx = command_context(request)
-        answer, state = self._decide(thunk, payload, field_of(request, "history"), ctx)
-        response = cpb.HandleResponse(rules_version=self.program_version)
+        book = delivery.command
+        thunk = self._routed(self.commands, UNKNOWN_COMMAND_TYPE, book, delivery)
+        for page in delivery.window:
+            readable(page.serialization, page.event.type_url)
+        ctx = command_context(delivery)
+        answer, state = self._decide(thunk, book.page.payload, delivery.history, ctx)
+        response = cpb.HandleResponse(program_version=self.program_version)
         if isinstance(answer, Refused):
             response.refused.CopyFrom(answer.packed)
         else:
-            response.accepted.events.extend(answer)
-            response.accepted.state.CopyFrom(pack(state))
+            response.accepted.CopyFrom(_accepted(answer, state))
         return response
 
-    def record(self, request: cpb.RecordRequest) -> cpb.RecordResponse:
+    def record(self, delivery: RecordCall) -> cpb.RecordResponse:
         """``CommandHandlerService.Record``: as :meth:`handle` for a fact,
         answering accepted only: a refusal is a bug."""
-        payload = request.fact.page.payload
-        thunk = self.facts.get(type_name(payload.type_url))
-        if thunk is None:
-            raise unknown_type(NO_FACT_HANDLER, payload.type_url)
-        ctx = fact_context(request)
-        answer, state = self._decide(thunk, payload, field_of(request, "history"), ctx)
+        book = delivery.fact
+        thunk = self._routed(self.facts, NO_FACT_HANDLER, book, delivery)
+        ctx = fact_context(delivery)
+        answer, state = self._decide(thunk, book.page.payload, delivery.history, ctx)
         if isinstance(answer, Refused):
             raise answer.as_bug()
-        response = cpb.RecordResponse(rules_version=self.program_version)
-        response.accepted.events.extend(answer)
-        response.accepted.state.CopyFrom(pack(state))
-        return response
+        return cpb.RecordResponse(
+            accepted=_accepted(answer, state), program_version=self.program_version
+        )
+
+    def _routed(self, table: dict, unknown: str, book, delivery):
+        """The handler in ``table`` of ``book``'s input, once ``delivery`` is one
+        business code may be handed: on no edition, in a format this library
+        reads, and on the stream its root field names."""
+        known_edition(book.cover)
+        payload = book.page.payload
+        thunk = table.get(type_name(payload.type_url))
+        if thunk is None:
+            raise unknown_type(unknown, payload.type_url)
+        readable(book.page.serialization, payload.type_url)
+        readable_history(delivery.history)
+        kind = "command" if table is self.commands else "fact"
+        check_stream(self.aggregate, kind, payload, book.cover)
+        return thunk
 
     def check_step_idempotent(self, state, ctx: CommandContext, step: Step) -> None:
         """The client library's step-idempotence test helper (decision
@@ -265,21 +281,19 @@ class AggregateDispatch:
         if again.then is not None:
             raise NotIdempotent(continued=True)
 
-    def _decide(self, thunk, payload, history, ctx: CommandContext):
+    def _decide(self, thunk, payload, history: History, ctx: CommandContext):
         """Rebuild the state, then run ``thunk`` and its Emit to its end as
         one decision. Answers (every step's events, or the Refused of the
         step that refused) beside the state with every accepted event
         folded in."""
         state = self.rebuilder.rebuild(history)
-        cover = (
-            field_of(history, "cover") if history is not None else None
-        ) or ctx.cover
+        cover = history.cover or ctx.cover
         meta = ctx.event_meta(self.program_version)
         page = PageContext(ctx.cover)
         answered: list[any_pb2.Any] = []
         step: Step = lambda state, ctx: thunk(payload, state, ctx)
         while True:
-            answer = call_command(page, step, state, ctx)
+            answer = call_input(ctx.arm, page, step, state, ctx)
             if isinstance(answer, Refused):
                 return answer, state
             emit = _emit(answer)
@@ -290,3 +304,12 @@ class AggregateDispatch:
             if emit.then is None:
                 return answered, state
             step = emit.then
+
+
+def _accepted(events, state) -> cpb.Accepted:
+    """The accepted answer: ``events``, and ``state`` after them unless the
+    aggregate declares none."""
+    accepted = cpb.Accepted(events=events)
+    if isinstance(state, Message):
+        accepted.state.CopyFrom(pack(state))
+    return accepted

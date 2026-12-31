@@ -11,47 +11,44 @@ from the dispatch table a hand-written component registers::
     host = ComponentHost(program_version=__version__)
     host.add_projector(table, describe(table, program_version=__version__))
 
-The descriptor (``types.proto``, ``ComponentDescriptor``; decision 14.78)
-is its ``name``, its program version (``rules_version`` in the message: the
-binary's build version, the one every answer reports) and one arm of its ``kind`` oneof:
+The descriptor (``types.proto``, ``ComponentDescriptor``; angzarr-project
+docs/design/component-descriptors.md) is its ``name``, its
+``program_version`` (the binary's build version, the one every answer reports)
+and one arm of its ``kind`` oneof:
 
 - ``aggregate``: its ``aggregate``, its ``state`` (the state message's full
-  name), its ``commands`` and ``facts`` (each with what its ``(command)`` or
-  ``(fact)`` option declares: conflict mode, refusals, emits, and its
-  ``(root)`` field), and EVERY one of its events, each once (those it folds
-  and those its commands and facts emit), each with its ``commutes_with``;
-- ``process_manager``: its ``aggregate``, its ``state``, its
-  ``input_aggregates`` and ``sends`` (given to :func:`describe`: a process
-  manager's table holds neither), its ``starting_types`` and its own
-  ``events`` (those it folds);
-- ``policy``: its ``input_aggregates``, its one ``output_aggregate`` and its
-  ``sends``;
+  name; unset for one that declares none), its ``commands`` and ``facts`` (each
+  with what its message declares: a command's conflict mode and Refuses, and
+  the Emits of both), and EVERY one of its events, each once: those its commands
+  and facts emit, each with the events it commutes with;
+- ``policy``: its ``input_aggregates``, its ``sends``, and among those the
+  facts any aggregate may take (``shared_facts``);
 - ``projector``: its ``input_aggregates``, each named (no wildcard
   aggregate, decision 14.53).
 
-A command's, fact's or event's options are read from its message
-descriptor, found by full name in the default descriptor pool (its
-generated module must be imported); a type not found there is described by
-name alone. The coordinator checks the descriptor (decision 14.42); describe
-does not.
+What a message declares is named by the fields of messages nested in it
+(``Emits``, ``Refuses``, ``CommutesWith``; docs/design/component-options.md),
+read from its descriptor, found by full name in the default descriptor pool
+(its generated module must be imported); a type not found there is described by
+name alone. A fact that any aggregate may take has no Emits of its own: the
+aggregate's own declaration says what it records for it, so give that as
+``declared_by``. The coordinator checks the descriptor (decision 14.42);
+describe does not.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
 
-from google.protobuf import descriptor_pool
-from google.protobuf.descriptor import FieldDescriptor
+from google.protobuf.message import Message
 
+from ._ids import message_named
 from .proto.io.angzarr.v1 import options_pb2, types_pb2
 
 _AGGREGATE = types_pb2.COMPONENT_KIND_AGGREGATE
-_PROCESS_MANAGER = types_pb2.COMPONENT_KIND_PROCESS_MANAGER
 _POLICY = types_pb2.COMPONENT_KIND_POLICY
 _PROJECTOR = types_pb2.COMPONENT_KIND_PROJECTOR
-_KINDS = (_AGGREGATE, _PROCESS_MANAGER, _POLICY, _PROJECTOR)
-_UUID = types_pb2.UUID.DESCRIPTOR.full_name
+_KINDS = (_AGGREGATE, _POLICY, _PROJECTOR)
 
 
 def _full_name(message) -> str:
@@ -61,132 +58,91 @@ def _full_name(message) -> str:
     return message.DESCRIPTOR.full_name
 
 
-def _message(full_name: str):
-    """The message descriptor of ``full_name`` in the default pool, or None
-    when its module is not imported."""
-    try:
-        return descriptor_pool.Default().FindMessageTypeByName(full_name)
-    except KeyError:
-        return None
-
-
-def _option(message, extension):
-    """``message``'s option ``extension`` when it sets it, else None."""
-    if message is None:
-        return None
-    options = message.GetOptions()
-    return options.Extensions[extension] if options.HasExtension(extension) else None
-
-
-def _root(message) -> types_pb2.RootField | None:
-    """The field of ``message`` marked ``(root)``, by number and kind
-    (decision 14.150), or None when it marks none."""
-    if message is None:
-        return None
-    for field in message.fields:
-        options = field.GetOptions()
-        if not (
-            options.HasExtension(options_pb2.root)
-            and options.Extensions[options_pb2.root]
-        ):
-            continue
-        if field.type == FieldDescriptor.TYPE_STRING:
-            kind = types_pb2.ROOT_KIND_NATURAL_KEY
-        elif field.message_type is not None and field.message_type.full_name == _UUID:
-            kind = types_pb2.ROOT_KIND_UUID
-        else:
-            kind = types_pb2.ROOT_KIND_UNSPECIFIED
-        return types_pb2.RootField(number=field.number, kind=kind)
-    return None
+def _named(message, word: str) -> list[str]:
+    """The types that ``message``'s nested message ``word`` names by its
+    fields, in order; none when it nests no such message."""
+    nested = message.nested_types_by_name.get(word) if message is not None else None
+    if nested is None:
+        return []
+    return [f.message_type.full_name for f in nested.fields if f.message_type]
 
 
 def _command(full_name: str) -> types_pb2.CommandDescriptor:
-    message = _message(full_name)
-    described = types_pb2.CommandDescriptor(type_name=full_name)
-    option = _option(message, options_pb2.command)
-    if option is not None:
-        described.conflict = option.conflict
-        described.refuses.extend(option.refuses)
-        described.emits.extend(option.emits)
-    root = _root(message)
-    if root is not None:
-        described.root.CopyFrom(root)
+    message = message_named(full_name)
+    described = types_pb2.CommandDescriptor(
+        type_name=full_name,
+        refuses=_named(message, "Refuses"),
+        emits=_named(message, "Emits"),
+    )
+    if message is not None:
+        described.conflict = (
+            message.GetOptions().Extensions[options_pb2.command].conflict
+        )
     return described
 
 
-def _fact(full_name: str) -> types_pb2.FactDescriptor:
-    message = _message(full_name)
-    described = types_pb2.FactDescriptor(type_name=full_name)
-    option = _option(message, options_pb2.fact)
-    if option is not None:
-        described.emits.extend(option.emits)
-    root = _root(message)
-    if root is not None:
-        described.root.CopyFrom(root)
-    return described
+def _fact(full_name: str, declaration) -> types_pb2.FactDescriptor:
+    message = message_named(full_name)
+    if declaration is not None and _shared(message):
+        message = declaration.nested_types_by_name.get(message.name)
+    return types_pb2.FactDescriptor(type_name=full_name, emits=_named(message, "Emits"))
 
 
-def _event(full_name: str) -> types_pb2.EventDescriptor:
-    message = _message(full_name)
-    commutes = (
-        message.GetOptions().Extensions[options_pb2.commutes_with] if message else []
-    )
-    return types_pb2.EventDescriptor(type_name=full_name, commutes_with=list(commutes))
-
-
-def _unique(names: Iterable[str]) -> list[str]:
-    seen: list[str] = []
-    for name in names:
-        if name not in seen:
-            seen.append(name)
-    return seen
-
-
-def _state(dispatch, state_type) -> types_pb2.StateDescriptor:
-    state = state_type if state_type is not None else type(dispatch.rebuilder.factory())
-    return types_pb2.StateDescriptor(type_name=_full_name(state))
-
-
-def _process_manager(
-    dispatch, state_type, declares: ProcessManagerDeclares
-) -> types_pb2.ProcessManagerDescriptor:
-    return types_pb2.ProcessManagerDescriptor(
-        aggregate=dispatch.aggregate,
-        state=_state(dispatch, state_type),
-        input_aggregates=list(declares.input_aggregates),
-        starting_types=[_full_name(t) for t in declares.starting_types],
-        sends=[_full_name(t) for t in declares.sends],
-        events=sorted(dispatch.rebuilder.appliers),
+def _shared(message) -> bool:
+    """Whether ``message`` is a fact that any aggregate may take: one with no
+    Emits of its own."""
+    return (
+        message is not None
+        and message.GetOptions().HasExtension(options_pb2.fact)
+        and "Emits" not in message.nested_types_by_name
     )
 
 
-def _aggregate(dispatch, state_type) -> types_pb2.AggregateDescriptor:
-    commands = [_command(name) for name in sorted(dispatch.commands)]
-    facts = [_fact(name) for name in sorted(dispatch.facts)]
-    emitted = [e for c in commands for e in c.emits] + [
-        e for f in facts for e in f.emits
+def _events(names: Iterable[str]) -> list[types_pb2.EventDescriptor]:
+    """Each of ``names`` once, in order, with the events it commutes with: a
+    pair stands on both, though one of them declares it."""
+    events = list(dict.fromkeys(names))
+    declared = {name: _named(message_named(name), "CommutesWith") for name in events}
+    return [
+        types_pb2.EventDescriptor(
+            type_name=name,
+            commutes_with=[
+                *declared[name],
+                *(
+                    other
+                    for other in events
+                    if name in declared[other] and other not in declared[name]
+                ),
+            ],
+        )
+        for name in events
     ]
-    events = _unique([*sorted(dispatch.rebuilder.appliers), *emitted])
-    return types_pb2.AggregateDescriptor(
+
+
+def _aggregate(dispatch, state_type, declared_by) -> types_pb2.AggregateDescriptor:
+    declaration = declared_by.DESCRIPTOR if declared_by is not None else None
+    commands = [_command(name) for name in sorted(dispatch.commands)]
+    facts = [_fact(name, declaration) for name in sorted(dispatch.facts)]
+    emitted = [event for one in (*commands, *facts) for event in one.emits]
+    described = types_pb2.AggregateDescriptor(
         aggregate=dispatch.aggregate,
-        state=_state(dispatch, state_type),
         commands=commands,
-        events=[_event(name) for name in events],
+        events=_events(emitted),
         facts=facts,
     )
+    state = state_type if state_type is not None else dispatch.rebuilder.factory()
+    if state_type is not None or isinstance(state, Message):
+        described.state.type_name = _full_name(state)
+    return described
 
 
-@dataclass(frozen=True)
-class ProcessManagerDeclares:
-    """What a process manager's descriptor declares that its dispatch table
-    does not hold: ``input_aggregates``, the aggregates whose events it
-    reads; ``starting_types``, the event types that may start an instance;
-    ``sends``, the commands and facts it sends (decision 14.126). Types are
-    message classes or full names (a type URL is cut to its name)."""
-
-    input_aggregates: Iterable[str] = ()
-    starting_types: Iterable = ()
-    sends: Iterable = ()
+def _policy(dispatch) -> types_pb2.PolicyDescriptor:
+    shared = [name for name in dispatch.sends if _shared(message_named(name))]
+    return types_pb2.PolicyDescriptor(
+        input_aggregates=dispatch.input_aggregates,
+        sends=dispatch.sends,
+        shared_facts=shared,
+    )
 
 
 def describe(
@@ -194,17 +150,17 @@ def describe(
     *,
     program_version: str | None = None,
     state_type=None,
-    declares: ProcessManagerDeclares | None = None,
+    declared_by=None,
 ) -> types_pb2.ComponentDescriptor:
     """The ``ComponentDescriptor`` of ``dispatch``'s component (the module
     docstring says field by field).
 
     - ``program_version``: the build version; defaults to the table's own.
-    - ``state_type`` (an aggregate or a process manager): the state message
-      class, or its full name; defaults to the class the table's rebuilder
-      makes.
-    - ``declares`` (a process manager): its input aggregates, starting
-      types and sends (:class:`ProcessManagerDeclares`); none by default.
+    - ``state_type`` (an aggregate): the state message class, or its full
+      name; defaults to the class the table's rebuilder makes, if any.
+    - ``declared_by`` (an aggregate): the message class that declares it in
+      its proto, which says what it records for a fact that any aggregate may
+      take.
 
     A table of no component kind raises ``TypeError``.
     """
@@ -213,26 +169,15 @@ def describe(
         raise TypeError(f"not a component's dispatch table: {dispatch!r}")
     descriptor = types_pb2.ComponentDescriptor(
         name=dispatch.name,
-        rules_version=(
+        program_version=(
             dispatch.program_version if program_version is None else program_version
         ),
     )
     if kind == _AGGREGATE:
-        descriptor.aggregate.CopyFrom(_aggregate(dispatch, state_type))
-    elif kind == _PROCESS_MANAGER:
-        descriptor.process_manager.CopyFrom(
-            _process_manager(dispatch, state_type, declares or ProcessManagerDeclares())
-        )
+        descriptor.aggregate.CopyFrom(_aggregate(dispatch, state_type, declared_by))
     elif kind == _POLICY:
-        descriptor.policy.CopyFrom(
-            types_pb2.PolicyDescriptor(
-                input_aggregates=dispatch.input_aggregates,
-                output_aggregate=dispatch.output_aggregate,
-                sends=dispatch.sends,
-            )
-        )
+        descriptor.policy.CopyFrom(_policy(dispatch))
     else:
-        descriptor.projector.CopyFrom(
-            types_pb2.ProjectorDescriptor(input_aggregates=dispatch.aggregates)
-        )
+        descriptor.projector.input_aggregates.extend(dispatch.aggregates)
+        descriptor.projector.SetInParent()
     return descriptor

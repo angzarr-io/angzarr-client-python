@@ -1,17 +1,13 @@
-"""QueryBuilder defaults reached through QueryClient entry points."""
+"""A query names no more than its caller did."""
 
 from unittest.mock import Mock
 
-from angzarr_client.client import QueryClient
+from angzarr_client.builder import QueryBuilder
 
 
-def test_query_domain_builds_cover_for_domain_without_root() -> None:
-    query = QueryClient.from_stub(Mock()).query_domain("orders").build()
+def test_a_query_without_a_root_leaves_it_and_the_selection_unset() -> None:
+    query = QueryBuilder(Mock(), "orders").build()
 
     assert query.cover.aggregate == "orders"
     assert not query.cover.HasField("root")
-
-
-def test_unset_correlation_id_leaves_the_selector_unset() -> None:
-    query = QueryClient.from_stub(Mock()).query_domain("orders").build()
-    assert not query.HasField("correlation_id")
+    assert query.WhichOneof("selection") is None

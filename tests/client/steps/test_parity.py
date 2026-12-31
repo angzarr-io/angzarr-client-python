@@ -64,16 +64,6 @@ def _then_symbol_exported(name: str) -> None:
     _assert_exported(name)
 
 
-@then(parsers.parse('the "{name}" kind declaration is exported'))
-def _then_kind_decl_exported(name: str) -> None:
-    _assert_exported(name)
-
-
-@then(parsers.parse('the "{name}" method marker is exported'))
-def _then_method_marker_exported(name: str) -> None:
-    _assert_exported(name)
-
-
 @then(parsers.parse('the "{name}" constant is exported'))
 def _then_constant_exported(name: str) -> None:
     _assert_exported(name)
@@ -140,7 +130,6 @@ def _then_router_module() -> None:
         "Router",
         "AggregateDispatch",
         "PolicyDispatch",
-        "ProcessManagerDispatch",
         "ProjectorDispatch",
         "UpcasterDispatch",
         "Rebuilder",
@@ -184,7 +173,6 @@ def _then_host_serves_framework_services() -> None:
         "io.angzarr.component.v1.ComponentService",
         "io.angzarr.component.v1.CommandHandlerService",
         "io.angzarr.component.v1.PolicyService",
-        "io.angzarr.component.v1.ProcessManagerService",
         "io.angzarr.component.v1.ProjectorService",
         "io.angzarr.component.v1.UpcasterService",
     }

@@ -1,5 +1,6 @@
 """Fluent builders for commands and queries."""
 
+from collections.abc import Sequence
 from uuid import UUID as PyUUID
 
 from google.protobuf.any_pb2 import Any as ProtoAny
@@ -15,10 +16,10 @@ from ._pb import (
     EventBook,
     EventPage,
     Query,
-    Sequence,
     SequenceRange,
     TemporalQuery,
 )
+from ._pb import Sequence as SequenceProto
 from .client import CommandHandlerClient, QueryClient
 from .error_codes import codes
 from .errors import InvalidArgumentError
@@ -44,10 +45,20 @@ class CommandBuilder:
         self._client = client
         self._domain = domain
         self._root = root
+        self._command_id: PyUUID | None = None
         self._correlation_id: PyUUID | None = None
         self._type_url: str | None = None
         self._payload: bytes | None = None
         self._expected_sequence: int | None = None
+
+    def with_id(self, id: PyUUID | str) -> "CommandBuilder":
+        """Set the command's id (``CommandPage.command_id``): a UUID, or a
+        UUID's text form (anything else raises
+        :class:`InvalidArgumentError`). It is required and the caller's: a
+        command sent again under the same id is the same command, handled
+        once, and only the caller knows whether a second one is meant."""
+        self._command_id = _as_uuid(id, "command_id")
+        return self
 
     def with_correlation_id(self, id: PyUUID | str) -> "CommandBuilder":
         """Set the correlation ID for request tracing
@@ -86,15 +97,18 @@ class CommandBuilder:
         """Build the CommandBook without executing.
 
         Requires a type URL and payload (:meth:`with_command`, or
-        :meth:`with_type_url` plus :meth:`with_payload`); otherwise raises
-        :class:`InvalidArgumentError` with code ``COMMAND_TYPE_URL_MISSING``
-        / ``COMMAND_PAYLOAD_MISSING``. No correlation ID is sent unless one
+        :meth:`with_type_url` plus :meth:`with_payload`) and the command's id
+        (:meth:`with_id`); otherwise raises :class:`InvalidArgumentError`
+        with code ``COMMAND_TYPE_URL_MISSING``, ``COMMAND_PAYLOAD_MISSING``
+        or ``COMMAND_ID_MISSING``. No correlation ID is sent unless one
         was set: the coordinator assigns it.
         """
         if not self._type_url:
             raise InvalidArgumentError(codes.COMMAND_TYPE_URL_MISSING)
         if self._payload is None:
             raise InvalidArgumentError(codes.COMMAND_PAYLOAD_MISSING)
+        if self._command_id is None:
+            raise InvalidArgumentError(codes.COMMAND_ID_MISSING)
 
         cover = Cover(aggregate=self._domain)
         cover.root.CopyFrom(uuid_to_proto(self._root))
@@ -107,8 +121,9 @@ class CommandBuilder:
         page.client.SetInParent()
         if self._expected_sequence is not None:
             page.client.handling.expected_sequence.CopyFrom(
-                Sequence(sequence=self._expected_sequence)
+                SequenceProto(sequence=self._expected_sequence)
             )
+        page.command_id.CopyFrom(uuid_to_proto(self._command_id))
         if self._correlation_id is not None:
             page.correlation_id.CopyFrom(uuid_to_proto(self._correlation_id))
 
@@ -117,20 +132,15 @@ class CommandBuilder:
         book.page.CopyFrom(page)
         return book
 
-    def execute_async(self) -> None:
-        """Build the command and send it without waiting for its decision
-        (ASYNC; see :meth:`CommandHandlerClient.handle_async`)."""
-        self._client.handle_async(self.build())
-
     def execute(self) -> CommandResult:
         """Build the command and send it (DECISION: the response carries the
         persisted events)."""
         return self._client.handle(self.build())
 
-    def execute_sync(self) -> CommandSyncResult:
-        """Build the command and send it, waiting for the synchronous
-        projectors too (SIMPLE; see :meth:`CommandHandlerClient.handle_sync`)."""
-        return self._client.handle_sync(self.build())
+    def execute_sync(self, handlers: Sequence[str]) -> CommandSyncResult:
+        """Build the command and send it, waiting for the event handlers named
+        in ``handlers`` too (see :meth:`CommandHandlerClient.handle_sync`)."""
+        return self._client.handle_sync(self.build(), handlers=handlers)
 
 
 class QueryBuilder:
@@ -145,30 +155,12 @@ class QueryBuilder:
         self._client = client
         self._domain = domain
         self._root = root
-        self._correlation_id: PyUUID | None = None
         # Single selection slot — matches Rust's `selection: Option<Selection>`
         # so chained range/as_of_sequence/as_of_time setters last-wins
         # instead of leaving stale state behind. P2.2-style "single slot,
         # overwrite on each call" — see PARITY_AUDIT.md finding #23.
         self._range: SequenceRange | None = None
         self._temporal: TemporalQuery | None = None
-        self._edition: str | None = None
-
-    def by_correlation_id(self, id: PyUUID | str) -> "QueryBuilder":
-        """Query by correlation ID (``Query.correlation_id``) instead of root:
-        a UUID, or a UUID's text form (anything else raises
-        :class:`InvalidArgumentError`)."""
-        self._correlation_id = _as_uuid(id, "correlation_id")
-        self._root = None
-        return self
-
-    def edition(self, edition: str) -> "QueryBuilder":
-        """Query events from a specific edition."""
-        self._edition = edition
-        return self
-
-    # Alias for backwards compatibility
-    with_edition = edition
 
     def range(self, lower: int) -> "QueryBuilder":
         """Query a range of sequences from lower (inclusive).
@@ -179,7 +171,7 @@ class QueryBuilder:
         `builder.rs:165` single-slot semantics (PARITY_AUDIT.md
         finding #23).
         """
-        self._range = SequenceRange(lower=Sequence(sequence=lower))
+        self._range = SequenceRange(lower=SequenceProto(sequence=lower))
         self._temporal = None
         return self
 
@@ -189,7 +181,7 @@ class QueryBuilder:
         Last-selection-wins (see :meth:`range`).
         """
         self._range = SequenceRange(
-            lower=Sequence(sequence=lower), upper=Sequence(sequence=upper)
+            lower=SequenceProto(sequence=lower), upper=SequenceProto(sequence=upper)
         )
         self._temporal = None
         return self
@@ -199,7 +191,7 @@ class QueryBuilder:
 
         Last-selection-wins: clears any previously-set range selection.
         """
-        self._temporal = TemporalQuery(as_of_sequence=Sequence(sequence=seq))
+        self._temporal = TemporalQuery(as_of_sequence=SequenceProto(sequence=seq))
         self._range = None
         return self
 
@@ -227,13 +219,9 @@ class QueryBuilder:
         cover = Cover(aggregate=self._domain)
         if self._root:
             cover.root.CopyFrom(uuid_to_proto(self._root))
-        if self._edition:
-            cover.edition = self._edition
 
         query = Query()
         query.cover.CopyFrom(cover)
-        if self._correlation_id is not None:
-            query.correlation_id.CopyFrom(uuid_to_proto(self._correlation_id))
 
         if self._range:
             query.range.CopyFrom(self._range)

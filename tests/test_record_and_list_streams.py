@@ -55,8 +55,8 @@ class _Coordinator:
     def RecordSync(self, request, timeout=None, metadata=None):
         self.calls.append(("RecordSync", request, dict(metadata or ())))
         answer = command_handler_pb2.AcceptedSync()
-        for name in request.projectors:
-            answer.projections.add(projector=name)
+        for name in request.handlers:
+            answer.results.add(handler=name)
         return answer
 
 
@@ -69,10 +69,10 @@ class _Denied(grpc.RpcError):
 
 
 class _Query:
-    """An EventQueryService stub answering ListStreams with ``covers``."""
+    """An EventQueryService stub answering ListStreams with ``heads``."""
 
-    def __init__(self, covers, fail: bool = False) -> None:
-        self.covers = covers
+    def __init__(self, heads, fail: bool = False) -> None:
+        self.heads = heads
         self.fail = fail
         self.requests: list[query_pb2.ListStreamsRequest] = []
 
@@ -80,7 +80,7 @@ class _Query:
         self.requests.append(request)
         if self.fail:
             raise _Denied()
-        return iter(self.covers)
+        return iter(self.heads)
 
 
 def test_record_sends_the_fact_and_answers_what_the_coordinator_accepted():
@@ -99,17 +99,17 @@ def test_a_fact_without_a_correlation_sends_no_header():
     assert coordinator.calls[0][2] == {}
 
 
-def test_record_sync_waits_for_the_named_projectors():
+def test_record_sync_waits_for_the_named_handlers():
     coordinator = _Coordinator()
     client = CommandHandlerClient.from_stub(coordinator)
-    answer = client.record_sync(_fact(), projectors=("balances",))
+    answer = client.record_sync(_fact(), handlers=("balances",))
     [(rpc, sent, metadata)] = coordinator.calls
     assert rpc == "RecordSync"
     assert sent == command_handler_pb2.RecordSyncRequest(
-        fact=_fact(), projectors=["balances"]
+        fact=_fact(), handlers=["balances"]
     )
     assert metadata == {"x-correlation-id": str(_FLOW)}
-    assert [p.projector for p in answer.projections] == ["balances"]
+    assert [r.handler for r in answer.results] == ["balances"]
 
 
 def test_the_domain_client_records_through_its_command_handler():
@@ -117,19 +117,22 @@ def test_the_domain_client_records_through_its_command_handler():
     domain = DomainClient.__new__(DomainClient)
     domain.command_handler = CommandHandlerClient.from_stub(coordinator)
     domain.record(_fact())
-    domain.record_sync(_fact(), projectors=("balances",))
+    domain.record_sync(_fact(), handlers=("balances",))
     assert [rpc for rpc, _, _ in coordinator.calls] == ["Record", "RecordSync"]
-    assert list(coordinator.calls[1][1].projectors) == ["balances"]
+    assert list(coordinator.calls[1][1].handlers) == ["balances"]
 
 
 @pytest.mark.parametrize(("aggregate", "sent"), [(None, False), ("ledger", True)])
-def test_list_streams_drains_the_covers_of_every_or_one_aggregate(aggregate, sent):
-    covers = [
-        types_pb2.Cover(aggregate="ledger", root=uuid_to_proto(_FLOW)),
-        types_pb2.Cover(aggregate="ledger"),
+def test_list_streams_drains_the_heads_of_every_or_one_aggregate(aggregate, sent):
+    heads = [
+        query_pb2.StreamHead(
+            cover=types_pb2.Cover(aggregate="ledger", root=uuid_to_proto(_FLOW)),
+            last_sequence=types_pb2.Sequence(sequence=at),
+        )
+        for at in (0, 7)
     ]
-    stub = _Query(covers)
-    assert QueryClient.from_stub(stub).list_streams(aggregate) == covers
+    stub = _Query(heads)
+    assert QueryClient.from_stub(stub).list_streams(aggregate) == heads
     [request] = stub.requests
     # Unset lists every aggregate's streams: None must not be sent as "".
     assert request.HasField("aggregate") is sent
@@ -143,8 +146,8 @@ def test_a_caller_not_allowed_to_list_is_refused_never_answered_empty():
 
 
 def test_the_domain_client_lists_streams_through_its_query_client():
-    stub = _Query([types_pb2.Cover(aggregate="ledger")])
+    stub = _Query([query_pb2.StreamHead(cover=types_pb2.Cover(aggregate="ledger"))])
     domain = DomainClient.__new__(DomainClient)
     domain.query = QueryClient.from_stub(stub)
-    assert [c.aggregate for c in domain.list_streams("ledger")] == ["ledger"]
+    assert [h.cover.aggregate for h in domain.list_streams("ledger")] == ["ledger"]
     assert stub.requests[0].aggregate == "ledger"

@@ -161,9 +161,10 @@ class EventBook(CoverBearer):
         return Cover(self._proto.cover)
 
     def next_sequence(self) -> int:
-        """Framework-precomputed next sequence number (its plain
-        sequence)."""
-        return self._proto.next_sequence.sequence
+        """The sequence the stream's next event takes: one past the book's
+        last event, 0 for a book with none."""
+        pages = self._proto.pages
+        return pages[-1].sequence.sequence + 1 if pages else 0
 
     def is_empty(self) -> bool:
         """True if there are no event pages."""

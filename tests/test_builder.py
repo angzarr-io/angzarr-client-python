@@ -18,6 +18,7 @@ from angzarr_client.builder import (
 from angzarr_client.errors import InvalidArgumentError, InvalidTimestampError
 from angzarr_client.helpers import proto_to_uuid
 
+COMMAND_ID = PyUUID("0192f0c1-0000-7000-8000-00000000c0d1")
 CORR = PyUUID("0192f0c1-0000-7000-8000-00000000c0de")
 
 
@@ -37,7 +38,7 @@ class TestCommandBuilder:
         msg = StringValue(value="test")
 
         builder = CommandBuilder(client, "orders", root)
-        builder.with_command("/test.CreateOrder", msg)
+        builder.with_id(COMMAND_ID).with_command("/test.CreateOrder", msg)
         book = builder.build()
 
         assert book.cover.aggregate == "orders"
@@ -51,6 +52,25 @@ class TestCommandBuilder:
         # No correlation ID unless the sender sets one: the coordinator
         # assigns it.
         assert not book.page.HasField("correlation_id")
+        assert proto_to_uuid(book.page.command_id) == COMMAND_ID
+
+    def test_a_command_without_an_id_is_refused_where_it_is_built(self) -> None:
+        """Only the caller knows whether a second command is meant as a second
+        one: an id made up here would have a repeat handled twice."""
+        client = self._mock_aggregate_client()
+        builder = CommandBuilder(client, "orders", uuid4()).with_command(
+            "/test.CreateOrder", StringValue(value="test")
+        )
+        with pytest.raises(InvalidArgumentError) as exc_info:
+            builder.execute()
+        assert exc_info.value.code == "COMMAND_ID_MISSING"
+        client.handle.assert_not_called()
+
+    def test_with_id_refuses_non_uuid_text(self) -> None:
+        builder = CommandBuilder(self._mock_aggregate_client(), "orders", uuid4())
+        with pytest.raises(InvalidArgumentError) as exc_info:
+            builder.with_id("again")
+        assert exc_info.value.details == {"field": "command_id", "input": "again"}
 
     def test_command_new_generates_uuid_v4_root(self) -> None:
         """``command_new`` materializes a client-side UUID v4 root.
@@ -64,7 +84,7 @@ class TestCommandBuilder:
         msg = StringValue(value="test")
 
         builder = CommandBuilder(client, "orders", uuid4())
-        builder.with_command("/test.CreateOrder", msg)
+        builder.with_id(COMMAND_ID).with_command("/test.CreateOrder", msg)
         book = builder.build()
 
         assert book.cover.aggregate == "orders"
@@ -89,8 +109,10 @@ class TestCommandBuilder:
         client = self._mock_aggregate_client()
         msg = StringValue(value="test")
 
-        a = CommandBuilder(client, "orders", uuid4()).with_command("type/Cmd", msg)
-        b = CommandBuilder(client, "orders", uuid4()).with_command("type/Cmd", msg)
+        a = CommandBuilder(client, "orders", uuid4()).with_id(COMMAND_ID)
+        b = CommandBuilder(client, "orders", uuid4()).with_id(COMMAND_ID)
+        a.with_command("type/Cmd", msg)
+        b.with_command("type/Cmd", msg)
         assert a.build().cover.root.value != b.build().cover.root.value
 
     def test_with_correlation_id_uuid(self) -> None:
@@ -98,6 +120,7 @@ class TestCommandBuilder:
         client = self._mock_aggregate_client()
         book = (
             CommandBuilder(client, "orders", uuid4())
+            .with_id(COMMAND_ID)
             .with_correlation_id(CORR)
             .with_command("type/Cmd", StringValue(value="test"))
             .build()
@@ -109,6 +132,7 @@ class TestCommandBuilder:
         client = self._mock_aggregate_client()
         book = (
             CommandBuilder(client, "orders", uuid4())
+            .with_id(COMMAND_ID)
             .with_correlation_id(str(CORR))
             .with_command("type/Cmd", StringValue(value="test"))
             .build()
@@ -155,6 +179,7 @@ class TestCommandBuilder:
         payload = StringValue(value="raw").SerializeToString()
         book = (
             CommandBuilder(client, "orders", uuid4())
+            .with_id(COMMAND_ID)
             .with_type_url("/google.protobuf.StringValue")
             .with_payload(payload)
             .build()
@@ -167,11 +192,12 @@ class TestCommandBuilder:
         """Execute builds and calls client.handle (DECISION)."""
         client = self._mock_aggregate_client()
         expected_response = CommandResult()
-        expected_response.accepted.events.next_sequence.sequence = 5
+        expected_response.accepted.events.cover.aggregate = "orders"
         client.handle.return_value = expected_response
 
         response = (
             CommandBuilder(client, "orders", uuid4())
+            .with_id(COMMAND_ID)
             .with_correlation_id(CORR)
             .with_command("type/Cmd", StringValue(value="test"))
             .execute()
@@ -180,7 +206,7 @@ class TestCommandBuilder:
         client.handle.assert_called_once()
         (sent,) = client.handle.call_args.args
         assert proto_to_uuid(sent.page.correlation_id) == CORR
-        assert response.accepted.events.next_sequence.sequence == 5
+        assert response.accepted.events.cover.aggregate == "orders"
 
     def test_fluent_chaining(self) -> None:
         """Methods return self for chaining."""
@@ -204,7 +230,6 @@ class TestQueryBuilder:
         """Create a mock QueryClient."""
         client = Mock()
         book = EventBook()
-        book.next_sequence.sequence = 10
         client.get_event_book = Mock(return_value=book)
         client.get_events = Mock(return_value=[book])
         return client
@@ -219,45 +244,6 @@ class TestQueryBuilder:
 
         assert query.cover.aggregate == "orders"
         assert proto_to_uuid(query.cover.root) == root
-
-    def test_build_by_correlation_id(self) -> None:
-        """Build query by correlation ID."""
-        client = self._mock_query_client()
-
-        builder = QueryBuilder(client, "orders")
-        builder.by_correlation_id(CORR)
-        query = builder.build()
-
-        assert proto_to_uuid(query.correlation_id) == CORR
-        assert not query.cover.HasField("root")
-
-    def test_by_correlation_id_clears_root(self) -> None:
-        """by_correlation_id clears the root."""
-        client = self._mock_query_client()
-        root = PyUUID("12345678-1234-5678-1234-567812345678")
-
-        builder = QueryBuilder(client, "orders", root)
-        builder.by_correlation_id(str(CORR))
-        query = builder.build()
-
-        assert proto_to_uuid(query.correlation_id) == CORR
-        assert not query.cover.HasField("root")
-
-    def test_by_correlation_id_refuses_non_uuid_text(self) -> None:
-        builder = QueryBuilder(self._mock_query_client(), "orders")
-        with pytest.raises(InvalidArgumentError) as exc_info:
-            builder.by_correlation_id("corr-abc")
-        assert exc_info.value.code == "PROTO_UUID_INVALID"
-
-    def test_with_edition(self) -> None:
-        """Build query with specific edition."""
-        client = self._mock_query_client()
-
-        builder = QueryBuilder(client, "orders")
-        builder.with_edition("branch-a")
-        query = builder.build()
-
-        assert query.cover.edition == "branch-a"
 
     def test_range_lower_only(self) -> None:
         """Build query with lower bound range."""
@@ -330,30 +316,30 @@ class TestQueryBuilder:
         """get_event_book executes query."""
         client = self._mock_query_client()
         expected_book = EventBook()
-        expected_book.next_sequence.sequence = 42
+        expected_book.cover.aggregate = "orders"
         client.get_event_book.return_value = expected_book
 
         builder = QueryBuilder(client, "orders")
         result = builder.get_event_book()
 
         client.get_event_book.assert_called_once()
-        assert result.next_sequence.sequence == 42
+        assert result.cover.aggregate == "orders"
 
     def test_get_events(self) -> None:
         """get_events returns list of books."""
         client = self._mock_query_client()
         book1 = EventBook()
-        book1.next_sequence.sequence = 5
+        book1.cover.aggregate = "a1"
         book2 = EventBook()
-        book2.next_sequence.sequence = 10
+        book2.cover.aggregate = "a2"
         client.get_events.return_value = [book1, book2]
 
         builder = QueryBuilder(client, "orders")
         result = builder.get_events()
 
         assert len(result) == 2
-        assert result[0].next_sequence.sequence == 5
-        assert result[1].next_sequence.sequence == 10
+        assert result[0].cover.aggregate == "a1"
+        assert result[1].cover.aggregate == "a2"
 
     def test_get_pages(self) -> None:
         """get_pages extracts pages from book."""
@@ -375,6 +361,6 @@ class TestQueryBuilder:
         client = self._mock_query_client()
         root = PyUUID("12345678-1234-5678-1234-567812345678")
 
-        result = QueryBuilder(client, "orders", root).with_edition("v2").range_to(0, 10)
+        result = QueryBuilder(client, "orders", root).range_to(0, 10)
 
         assert isinstance(result, QueryBuilder)

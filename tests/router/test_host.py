@@ -24,23 +24,17 @@ from angzarr_client.host import (
     COMMAND_HANDLER_SERVICE,
     COMPONENT_SERVICE,
     POLICY_SERVICE,
-    PROCESS_MANAGER_SERVICE,
     PROJECTOR_SERVICE,
     UPCASTER_SERVICE,
     grpc_status_code,
 )
 from angzarr_client.proto.io.angzarr.component.v1 import (
-    command_handler_pb2_grpc,
     component_pb2,
     component_pb2_grpc,
-    policy_pb2,
-    policy_pb2_grpc,
-    process_manager_pb2_grpc,
-    projector_pb2_grpc,
     upcaster_pb2,
-    upcaster_pb2_grpc,
 )
 from angzarr_client.proto.io.angzarr.v1 import types_pb2
+from angzarr_client.readiness import LIVENESS_SERVICE, READINESS_SERVICE
 from angzarr_client.router import (
     CodedError,
     GrpcCode,
@@ -106,39 +100,30 @@ def _error_info(err: grpc.RpcError) -> error_details_pb2.ErrorInfo:
     return info
 
 
-def _increased_book(aggregate: str, n: int = 1) -> types_pb2.EventBook:
-    book = fx.prior_history(n)
-    book.cover.CopyFrom(fx.cover_of(aggregate, f"{aggregate}-1"))
-    return book
-
-
 # --- CommandHandlerService ---------------------------------------------------
 
 
 def test_handle_returns_the_routers_answer(started):
     channel = started(_counter_host())
-    stub = command_handler_pb2_grpc.CommandHandlerServiceStub(channel)
-    answer = stub.Handle(fx.increase_command(2), timeout=5)
+    answer = fx.send(channel, fx.increase_command(2))
     assert [fx.type_name(e) for e in answer.accepted.events] == [
         "test.counter.Increased",
         "test.counter.Increased",
     ]
-    assert answer.rules_version == TEST_PROGRAM_VERSION
+    assert answer.program_version == TEST_PROGRAM_VERSION
 
 
 def test_a_typed_refusal_travels_as_an_ok_answer(started):
     # Decision 14.124: a refusal is a business answer, never a status.
     channel = started(_counter_host())
-    stub = command_handler_pb2_grpc.CommandHandlerServiceStub(channel)
-    answer = stub.Handle(fx.increase_command(0), timeout=5)
+    answer = fx.send(channel, fx.increase_command(0))
     assert answer.refused.type_url == "/test.counter.ValueNotPositive"
 
 
 def test_an_unclassified_handler_failure_is_a_coded_internal_error(started):
     channel = started(_counter_host())
-    stub = command_handler_pb2_grpc.CommandHandlerServiceStub(channel)
     with pytest.raises(grpc.RpcError) as err:
-        stub.Handle(fx.failhard_command(), timeout=5)
+        fx.send(channel, fx.failhard_command())
     assert err.value.code() == grpc.StatusCode.INTERNAL
     assert err.value.details() == "ANGZARR_REASON_UNHANDLED_HANDLER_ERROR"
     info = _error_info(err.value)
@@ -151,93 +136,146 @@ def test_an_unclassified_handler_failure_is_a_coded_internal_error(started):
 
 def test_record_answers_a_fact_and_a_fact_without_a_handler_is_refused(started):
     channel = started(_counter_host())
-    stub = command_handler_pb2_grpc.CommandHandlerServiceStub(channel)
     with pytest.raises(grpc.RpcError) as err:
-        stub.Record(fx.ledger_fact("Increased", 0), timeout=5)
+        fx.send(channel, fx.ledger_fact("Increased", 0))
     assert err.value.code() == grpc.StatusCode.INTERNAL
     assert _error_info(err.value).reason == "ANGZARR_REASON_NO_FACT_HANDLER"
     ledger = ComponentHost(Router(), program_version=TEST_PROGRAM_VERSION)
     ledger.add_aggregate(*described(fx.ledger_aggregate([], [])))
-    recorded = command_handler_pb2_grpc.CommandHandlerServiceStub(
-        started(ledger)
-    ).Record(fx.ledger_fact("Increased", 2), timeout=5)
+    recorded = fx.send(started(ledger), fx.ledger_fact("Increased", 2))
     assert [fx.type_name(e) for e in recorded.accepted.events] == [
         "test.counter.Increased",
         "test.counter.CounterState",
     ]
 
 
-# --- Policy / process manager / projector / upcaster -------------------------
+# --- Policy / projector / upcaster -------------------------------------------
 
 
 def _policy_host(refusals: bool = False) -> ComponentHost:
     policy = fx.order_policy([])
     if refusals:
-        policy.on_refused(lambda _c, _r, _ctx: [])
+        policy.on_refused(lambda _c, _r, _ctx: counter_pb2.Reserve())
     host = ComponentHost(Router(), program_version=TEST_PROGRAM_VERSION)
     host.add_policy(*described(policy))
     return host
 
 
-def test_policy_react_answers_each_events_outputs_naming_its_cause(started):
+def test_policy_react_answers_each_event_with_outputs_naming_it(started):
     channel = started(_policy_host())
-    stub = policy_pb2_grpc.PolicyServiceStub(channel)
-    answer = stub.React(
-        policy_pb2.ReactRequest(events=_increased_book("counter", 2)), timeout=5
-    )
-    assert [o.cause.sequence for o in answer.outputs] == [0, 1]
-    assert [fx.type_name(o.command) for o in answer.outputs] == [
-        "test.counter.Reserve",
-        "test.counter.Reserve",
-    ]
+    pages = fx.event_pages(counter_pb2.Increased(), range(2))
+    answers = fx.send(channel, fx.react_parts(fx.cover_of("counter", "c-1"), pages))
+    outputs = [output for answer in answers for output in answer.outputs]
+    assert [a.sequence.sequence for a in answers] == [0, 1]
+    assert [o.cause.sequence for o in outputs] == [0, 1]
+    assert [fx.type_name(o.command) for o in outputs] == ["test.counter.Reserve"] * 2
 
 
-def test_policy_react_to_refusal_answers_the_callbacks_outputs(started):
-    channel = started(_policy_host(refusals=True))
-    stub = policy_pb2_grpc.PolicyServiceStub(channel)
+def _refused_reserve() -> types_pb2.RefusedCommand:
     refused = types_pb2.RefusedCommand()
     refused.command.page.payload.CopyFrom(pack(counter_pb2.Reserve()))
-    assert stub.ReactToRefusal(refused, timeout=5) == policy_pb2.ReactResponse()
+    return refused
+
+
+def test_a_refusal_is_answered_with_what_the_callback_returns(started):
+    answer = fx.send(started(_policy_host(refusals=True)), [_refused_reserve()])
+    assert answer.compensation == pack(counter_pb2.Reserve())
+
+
+@pytest.mark.parametrize("refusals", [0, 2])
+def test_a_refusal_call_holds_one_refusal(started, refusals):
+    # Any other number is a call cut short or run together: answered, one
+    # refusal would be lost without a word.
+    call = fx.rpc(started(_policy_host(refusals=True)), [_refused_reserve()])
+    with pytest.raises(grpc.RpcError) as err:
+        call(iter([_refused_reserve()] * refusals), timeout=5)
+    assert _error_info(err.value).reason == "CALL_NOT_WHOLE"
 
 
 def test_policy_without_a_refusal_callback_answers_its_reason(started):
     channel = started(_policy_host())
-    stub = policy_pb2_grpc.PolicyServiceStub(channel)
-    refused = types_pb2.RefusedCommand()
-    refused.command.page.payload.CopyFrom(pack(counter_pb2.Reserve()))
     with pytest.raises(grpc.RpcError) as err:
-        stub.ReactToRefusal(refused, timeout=5)
+        fx.send(channel, [_refused_reserve()])
     info = _error_info(err.value)
     assert info.reason == "ANGZARR_REASON_NO_REFUSAL_HANDLER"
     assert dict(info.metadata) == {"command_type": "/test.counter.Reserve"}
 
 
-def _pm_host() -> ComponentHost:
+def _projector_host() -> ComponentHost:
     host = ComponentHost(Router(), program_version=TEST_PROGRAM_VERSION)
-    host.add_process_manager(*described(fx.fulfillment_pm("", sends=True)))
+    host.add_projector(*described(fx.counter_projector("counter")))
     return host
 
 
-def test_a_process_manager_is_served_on_process_manager_service(started):
-    host = _pm_host()
-    assert host.services == [COMPONENT_SERVICE, PROCESS_MANAGER_SERVICE]
-    stub = process_manager_pb2_grpc.ProcessManagerServiceStub(started(host))
-    answer = stub.React(fx.order_placed_delivery([3]), timeout=5)
-    assert [fx.type_name(e.event) for e in answer.events] == [
-        "orders.v1.FulfillmentStarted"
+def test_projector_project_answers_what_it_publishes(started):
+    answers = fx.send(started(_projector_host()), fx.delivery("counter", 2))
+    assert [fx.projected_count(a) for a in answers] == [1, 1]
+
+
+def _event_streams() -> dict:
+    pages = fx.event_pages(counter_pb2.Increased(), range(3))
+    cover = fx.cover_of("counter", "c-1")
+    legacy = [
+        upcaster_pb2.UpcastRequest(event=_legacy_page(sequence))
+        for sequence in range(3)
     ]
-    assert [o.cause.sequence for o in answer.outputs] == [3]
-    assert answer.rules_version == TEST_PROGRAM_VERSION
+    return {
+        "policy": (_policy_host, fx.react_parts(cover, pages)),
+        "projector": (_projector_host, fx.project_parts(cover, pages)),
+        "upcaster": (lambda: _upcaster_host(_upcaster()), legacy),
+    }
 
 
-def test_projector_project_answers_the_projection(started):
-    host = ComponentHost(Router(), program_version=TEST_PROGRAM_VERSION)
-    host.add_projector(*described(fx.counter_projector("counter")))
-    stub = projector_pb2_grpc.ProjectorServiceStub(started(host))
-    answer = stub.Project(fx.delivery("counter", 2), timeout=5)
-    assert counter_pb2.CounterProjectorState.FromString(
-        answer.projection.value
-    ) == counter_pb2.CounterProjectorState(count=2)
+@pytest.mark.parametrize("kind", ["policy", "projector", "upcaster"])
+def test_each_event_is_answered_before_the_next_is_sent(started, kind):
+    # The coordinator sends the next event only once this one is answered, so a
+    # host that first read the whole stream would wait for good.
+    host, parts = _event_streams()[kind]
+    answered = threading.Semaphore(0)
+
+    def sent_one_by_one():
+        for part in parts:
+            yield part
+            if part.WhichOneof(part.DESCRIPTOR.oneofs[0].name) != "cover":
+                assert answered.acquire(timeout=5), "the next was sent unanswered"
+
+    call = fx.rpc(started(host()), parts)
+    sequences = []
+    for answer in call(sent_one_by_one(), timeout=20):
+        sequences.append(answer.sequence.sequence)
+        answered.release()
+    assert sequences == [0, 1, 2]
+
+
+def test_a_message_has_no_size_limit(started):
+    # gRPC refuses one over 4 MiB unless told otherwise: a stream whose state
+    # grew past that could never be handled again.
+    parts = fx.increase_command(1)
+    fx.input_book(parts).page.payload.value += b"\x12\x80\x80\xc0\x02" + bytes(5 << 20)
+    options = [("grpc.max_send_message_length", -1)]
+    host = _counter_host()
+    started(host)
+    with grpc.insecure_channel(host.address, options) as channel:
+        assert len(fx.send(channel, parts).accepted.events) == 1
+
+
+def test_a_ping_every_45_seconds_is_permitted(monkeypatch):
+    # A coordinator that watches a component of another machine pings it while a
+    # call is open. gRPC permits one in five minutes and ends the connection
+    # after the third too many, and with it every call on it.
+    given: dict = {}
+    serve = grpc.aio.server
+
+    def server(*args, options=(), **kwargs):
+        given.update(options)
+        return serve(*args, options=options, **kwargs)
+
+    monkeypatch.setattr(grpc.aio, "server", server)
+    host = _counter_host()
+    host.start("127.0.0.1:0")
+    host.stop(grace=0)
+    assert given["grpc.http2.min_recv_ping_interval_without_data_ms"] == 30_000
+    assert given["grpc.keepalive_permit_without_calls"] == 1
 
 
 _LEGACY = "test.counter.v0.Increased"
@@ -259,7 +297,7 @@ def _upcaster(rule=None) -> UpcasterDispatch:
         return any_pb2.Any(type_url="/" + _CURRENT, value=any.value)
 
     return UpcasterDispatch("counter-upcaster", "counter").rule(
-        _LEGACY, [_CURRENT], rule or renamed
+        _LEGACY, _CURRENT, rule or renamed
     )
 
 
@@ -299,7 +337,7 @@ def test_an_upcaster_sidecar_describes_its_rules_under_its_component(started):
     # described too: the coordinator routes only what is described.
     upcaster = _upcaster()
     host = _upcaster_host(upcaster)
-    upcaster.rule("test.counter.v0.Reset", [_CURRENT], lambda any: any)
+    upcaster.rule("test.counter.v0.Reset", _CURRENT, lambda any: any)
     channel = started(host)
     described = component_pb2_grpc.ComponentServiceStub(channel).Describe(
         component_pb2.DescribeRequest(), timeout=5
@@ -335,13 +373,9 @@ def test_an_upcaster_answers_each_page_upcast_keyed_by_its_sequence(started):
     # The coordinator splices the answer back by key (decision 14.96): over
     # gRPC the host answers what the rules make of each page.
     channel = started(_upcaster_host(_upcaster()))
-    stub = upcaster_pb2_grpc.UpcasterServiceStub(channel)
-    request = upcaster_pb2.UpcastRequest(
-        aggregate="counter",
-        pages=upcaster_pb2.UpcastPages(events=[_legacy_page(4), _legacy_page(9)]),
-    )
-    answer = stub.Upcast(request, timeout=5)
-    assert [(p.sequence.sequence, p.payload) for p in answer.pages] == [
+    pages = [_legacy_page(4), _legacy_page(9)]
+    answers = fx.send(channel, [upcaster_pb2.UpcastRequest(event=p) for p in pages])
+    assert [(a.sequence.sequence, a.payload) for a in answers] == [
         (4, any_pb2.Any(type_url="/" + _CURRENT, value=bytes([4]))),
         (9, any_pb2.Any(type_url="/" + _CURRENT, value=bytes([9]))),
     ]
@@ -349,12 +383,8 @@ def test_an_upcaster_answers_each_page_upcast_keyed_by_its_sequence(started):
 
 def _failed_upcast(started, error: Exception) -> grpc.RpcError:
     channel = started(_upcaster_host(_upcaster(_raising(error))))
-    stub = upcaster_pb2_grpc.UpcasterServiceStub(channel)
-    request = upcaster_pb2.UpcastRequest(
-        aggregate="counter", pages=upcaster_pb2.UpcastPages(events=[_legacy_page(0)])
-    )
     with pytest.raises(grpc.RpcError) as err:
-        stub.Upcast(request, timeout=5)
+        fx.send(channel, [upcaster_pb2.UpcastRequest(event=_legacy_page(0))])
     return err.value
 
 
@@ -372,8 +402,9 @@ def test_an_unexpected_exception_is_unhandled_caused_by_a_panic(started):
     # Decision 14.37: an escaped exception is
     # ANGZARR_REASON_UNHANDLED_HANDLER_ERROR with cause
     # ANGZARR_REASON_HANDLER_PANICKED; its text stays in the host's own log.
+    # A crash may pass, so it may be tried again.
     err = _failed_upcast(started, RuntimeError("boom"))
-    assert err.code() == grpc.StatusCode.INTERNAL
+    assert err.code() == grpc.StatusCode.UNAVAILABLE
     assert err.details() == "ANGZARR_REASON_UNHANDLED_HANDLER_ERROR"
     info = _error_info(err)
     assert (info.reason, dict(info.metadata)) == (
@@ -413,7 +444,6 @@ def test_services_are_the_component_then_its_kind_then_application_services():
     [
         ("aggregate", COMMAND_HANDLER_SERVICE),
         ("policy", POLICY_SERVICE),
-        ("process_manager", PROCESS_MANAGER_SERVICE),
         ("projector", PROJECTOR_SERVICE),
     ],
 )
@@ -429,7 +459,6 @@ def test_a_host_serves_its_one_component_kind(kind, service):
 _TABLES = {
     "aggregate": lambda: fx.counter_aggregate([]),
     "policy": lambda: fx.order_policy([]),
-    "process_manager": lambda: fx.fulfillment_pm("", sends=True),
     "projector": lambda: fx.counter_projector("counter"),
 }
 
@@ -464,11 +493,26 @@ def test_a_host_given_a_second_component_refuses_to_start(first, second):
 def test_every_served_service_reports_serving_after_not_serving(started):
     host = _counter_host()
     channel = started(host)
-    for name in ("", COMPONENT_SERVICE, COMMAND_HANDLER_SERVICE):
+    names = ("", READINESS_SERVICE, COMPONENT_SERVICE, COMMAND_HANDLER_SERVICE)
+    for name in names:
         _wait_serving(channel, name)
         history = host.health_history(name)
         assert history[0] == _NOT_SERVING and history[-1] == _SERVING
     assert host.health_status(POLICY_SERVICE) is None
+
+
+def test_liveness_is_serving_from_the_start(started):
+    # A supervisor restarts what is not alive: a slow start must not look so.
+    host = _counter_host()
+    channel = started(host)
+    _wait_serving(channel, "angzarr-liveness")
+    assert host.health_history(LIVENESS_SERVICE) == [_SERVING]
+
+
+def test_the_names_health_is_asked_under_are_the_specs():
+    # Every host and probe asks for these: another name is NOT_FOUND to them.
+    names = (LIVENESS_SERVICE, READINESS_SERVICE)
+    assert names == ("angzarr-liveness", "angzarr-readiness")
 
 
 def test_stop_reports_not_serving_and_refuses_new_calls():
@@ -482,9 +526,7 @@ def test_stop_reports_not_serving_and_refuses_new_calls():
         assert host.health_status(COMMAND_HANDLER_SERVICE) == _NOT_SERVING
         assert host.wait(timeout=0)
         with pytest.raises(grpc.RpcError):
-            command_handler_pb2_grpc.CommandHandlerServiceStub(channel).Handle(
-                fx.increase_command(1), timeout=2
-            )
+            fx.send(channel, fx.increase_command(1), timeout=2)
         host.stop()  # idempotent
     finally:
         channel.close()
@@ -496,7 +538,7 @@ def test_an_owned_router_is_closed_on_stop():
     host.start("127.0.0.1:0")
     host.stop(grace=0)
     with pytest.raises(CodedError) as closed:
-        host.router.dispatch_handle(fx.increase_command(1))
+        fx.dispatch(host.router, fx.increase_command(1))
     assert closed.value.code == "ANGZARR_REASON_NO_HANDLERS_REGISTERED"
 
 
@@ -507,7 +549,7 @@ def test_a_borrowed_router_stays_open_after_stop():
     host.start("127.0.0.1:0")
     host.stop(grace=0)
     try:
-        answer = router.dispatch_handle(fx.increase_command(1))
+        answer = fx.dispatch(router, fx.increase_command(1))
         assert len(answer.accepted.events) == 1
     finally:
         router.close()
@@ -518,7 +560,7 @@ def test_stopping_an_unstarted_owning_host_closes_its_router():
     host.stop()
     assert host.wait(timeout=0)
     with pytest.raises(CodedError) as closed:
-        host.router.dispatch_handle(fx.increase_command(1))
+        fx.dispatch(host.router, fx.increase_command(1))
     assert closed.value.code == "ANGZARR_REASON_NO_HANDLERS_REGISTERED"
 
 
@@ -568,9 +610,7 @@ def test_start_uses_the_environment_transport(monkeypatch, tmp_path):
         assert address == f"unix:{sock}"
         assert sock.exists()
         channel = grpc.insecure_channel(address)
-        answer = command_handler_pb2_grpc.CommandHandlerServiceStub(channel).Handle(
-            fx.increase_command(1), timeout=5
-        )
+        answer = fx.send(channel, fx.increase_command(1))
         channel.close()
         assert len(answer.accepted.events) == 1
     finally:

@@ -1,7 +1,7 @@
 """The child-process contract (angzarr_client.child) with the
 handler-contract tier's counter: a parent launches tests/router/child_counter.py
-as a child, waits for the overall server's health to report SERVING at the
-socket it named, and calls ComponentService.Describe and
+as a child, waits for its readiness to report SERVING at the socket it
+named, and calls ComponentService.Describe and
 CommandHandlerService.Handle there.
 
 Why it exists: parity/client/child.feature (tests/client/steps/test_child.py)
@@ -27,7 +27,6 @@ from grpc_health.v1 import health_pb2, health_pb2_grpc
 
 from angzarr_client.child import SOCKET_ENV
 from angzarr_client.proto.io.angzarr.component.v1 import (
-    command_handler_pb2_grpc,
     component_pb2,
     component_pb2_grpc,
 )
@@ -42,8 +41,9 @@ STARTUP_TIMEOUT = 30
 class Child:
     """A child fixture (``module`` under tests/router, given ``argv``; the
     counter by default) launched as a parent launches it: stdin and stdout
-    piped, the socket path in the environment. Ready once its overall
-    server's health reports SERVING at that socket."""
+    piped, the socket path in the environment. Ready once
+    ``angzarr-readiness`` reports SERVING at that socket: a host asks for that
+    name, and a child that does not know it is refused."""
 
     def __init__(
         self, socket_path: str, *argv: str, module: str = "child_counter"
@@ -71,7 +71,8 @@ class Child:
                     _, err = self.proc.communicate(timeout=10)
                     pytest.fail(f"child exited before serving: {err.decode()}")
                 try:
-                    status = stub.Check(health_pb2.HealthCheckRequest(), timeout=1)
+                    asked = health_pb2.HealthCheckRequest(service="angzarr-readiness")
+                    status = stub.Check(asked, timeout=1)
                     if status.status == health_pb2.HealthCheckResponse.SERVING:
                         return
                 except grpc.RpcError:
@@ -107,18 +108,17 @@ def test_the_child_serves_describe_over_the_socket(child):
         descriptor = stub.Describe(component_pb2.DescribeRequest(), timeout=10)
     assert descriptor.name == "counter"
     assert descriptor.WhichOneof("kind") == "aggregate"
-    assert descriptor.rules_version == TEST_PROGRAM_VERSION
+    assert descriptor.program_version == TEST_PROGRAM_VERSION
 
 
 def test_the_child_serves_handle_over_the_socket(child):
     with grpc.insecure_channel(child.address) as channel:
-        stub = command_handler_pb2_grpc.CommandHandlerServiceStub(channel)
-        answer = stub.Handle(fx.increase_command(2), timeout=10)
+        answer = fx.send(channel, fx.increase_command(2))
     assert [fx.type_name(e) for e in answer.accepted.events] == [
         "test.counter.Increased",
         "test.counter.Increased",
     ]
-    assert answer.rules_version == TEST_PROGRAM_VERSION
+    assert answer.program_version == TEST_PROGRAM_VERSION
 
 
 @pytest.mark.parametrize("how", ["stdin", "sigterm"])

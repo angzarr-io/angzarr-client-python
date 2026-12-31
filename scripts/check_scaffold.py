@@ -11,8 +11,8 @@ python``) works against this repository's package.
 - its host answers Describe with ``_gen._descriptor.DESCRIPTOR``, the
   descriptor the CLI generated, unchanged (decision 14.42);
 - that descriptor is hand-replaceable: ``describe`` builds the same from the
-  dispatch ``_gen.main.register`` registers, with the descriptor's rules
-  version (a process manager's starting types given as generated).
+  dispatch ``_gen.main.register`` registers, with the descriptor's program
+  version.
 
     check_scaffold.py <project dir> <domain>
 
@@ -25,7 +25,7 @@ import importlib
 import pathlib
 import sys
 
-from angzarr_client import ProcessManagerDeclares, describe
+from angzarr_client import describe
 
 
 class _Recorder:
@@ -85,14 +85,7 @@ def check(project: pathlib.Path, domain: str) -> list[str]:
         recorder = _Recorder()
         main.register(recorder, *logics)
         for dispatch, generated in recorder.added:
-            pm = generated.process_manager
-            by_hand = describe(
-                dispatch,
-                program_version=generated.rules_version,
-                declares=ProcessManagerDeclares(
-                    pm.input_aggregates, pm.starting_types, pm.sends
-                ),
-            )
+            by_hand = describe(dispatch, program_version=generated.program_version)
             if by_hand != generated:
                 problems.append(
                     f"{package}: describe() builds {by_hand!r}, not the generated "

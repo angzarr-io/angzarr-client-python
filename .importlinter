@@ -5,6 +5,8 @@
 # Shape of the package:
 #   router/           the router: native dispatch to business code.
 #                     Bottom layer; transport-free.
+#   _ids              the ids that are derived (roots, facts): a leaf over the
+#                     protos, which the router and the clients both use.
 #   diagnostic        a code and its args shown as text and rendered in
 #                     English from the catalogs (decisions 14.37, 14.60):
 #                     a leaf, importing nothing of the package, which the
@@ -44,7 +46,7 @@ layers =
     angzarr_client.router
 
 [importlinter:contract:router-bottom]
-name = Router binding depends only on the generated protos and diagnostic
+name = Router binding depends only on the generated protos, _ids and diagnostic
 type = forbidden
 source_modules =
     angzarr_client.router
@@ -83,6 +85,32 @@ forbidden_modules =
     angzarr_client.host
     angzarr_client.identity
     angzarr_client.proto
+    angzarr_client.readiness
+    angzarr_client.retry
+    angzarr_client.router
+    angzarr_client.server
+    angzarr_client.testing
+    angzarr_client.validation
+    angzarr_client.wrappers
+
+[importlinter:contract:ids-leaf]
+name = _ids imports nothing of the package but the generated protos
+type = forbidden
+source_modules =
+    angzarr_client._ids
+forbidden_modules =
+    angzarr_client._args
+    angzarr_client._pb
+    angzarr_client.builder
+    angzarr_client.child
+    angzarr_client.client
+    angzarr_client.descriptor
+    angzarr_client.diagnostic
+    angzarr_client.error_codes
+    angzarr_client.errors
+    angzarr_client.helpers
+    angzarr_client.host
+    angzarr_client.identity
     angzarr_client.readiness
     angzarr_client.retry
     angzarr_client.router

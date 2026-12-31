@@ -1,33 +1,52 @@
 """A projector's dispatch: ``ProjectorService.Project`` (decision 14.78).
 
-One projection instance per delivery folds every declared event page of one
-stream's run, in order; then an optional finisher packs it into the
-answer's projection, payload only (``ProjectResponse.projection``): the
-coordinator builds the Projection record (its cover, projector and
-position) and marks the run only on this affirmative answer (decision
-14.97). Without a finisher the answer carries no projection. There is no prior-state rebuild, no snapshot and no refusal: an
-event with no fold is skipped; a run whose cover names an aggregate the
-projector does not list folds nothing, though the finisher still runs.
-There is no wildcard aggregate (decision 14.53).
+It is handed one event at a time (handler-contract.md section 9.1). A fresh
+projection folds the event; then an optional finisher answers what the
+projector publishes (``ProjectResponse.publish``), nothing without one: the
+coordinator marks the event only on this affirmative answer (decision 14.97).
+The projection ends with the event: a projector's read model is its own. There
+is no prior-state rebuild, no snapshot and no refusal: an event with no fold is
+skipped; one whose cover names an aggregate the projector does not list is not
+folded, though the finisher still runs. There is no wildcard aggregate
+(decision 14.53).
 
-A TOMBSTONE (what a purge leaves of a stream, a StreamClosed) puts the
-projection back to fresh: what the run folded before it is gone. A
-projector that keeps state outside its projection opts into being handed
-the tombstone by registering a fold for StreamClosed's type name.
+The delete of a stream (a StreamDeleted) and its end (a StreamEnded) are handed
+to the fold registered for that type's name; a projector with none fails on
+them (:func:`~.context.unwritten`), or it would keep what was deleted and
+nobody would know.
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from google.protobuf.message import Message
+
 from ..proto.io.angzarr.component.v1 import projector_pb2 as cpb
 from ..proto.io.angzarr.v1 import types_pb2
-from .context import Applier, PageContext, call, field_of, fold, is_tombstone
-from .errors import FOLD_FAILED, pack
+from .calls import EventCall
+from .context import (
+    Applier,
+    PageContext,
+    as_any,
+    call,
+    fold_failed,
+    handling,
+    known_edition,
+    page_event,
+    readable,
+    type_name,
+    unwritten,
+    written,
+)
+from .errors import ANSWER_UNWRITTEN, FOLD_FAILED, RETRYABLE, CodedError, of_kind
 
-# Packs the folded projection into the answer's payload:
-# (projection, the delivered EventBook) -> message | Any.
+_log = logging.getLogger(__name__)
+
+# What the projector publishes of the event it folded:
+# (projection, an EventBook of that event) -> a message | an Any | a list | None.
 FinishThunk = Callable[[object, types_pb2.EventBook], object]
 
 
@@ -62,8 +81,8 @@ class ProjectorDispatch:
         return self
 
     def finish(self, thunk: FinishThunk) -> ProjectorDispatch:
-        """Register the finisher that packs the folded projection into the
-        answer's payload. Without one the answer carries none."""
+        """Register the finisher, which answers what the projector publishes
+        of the event it folded. Without one it publishes nothing."""
         self.finisher = thunk
         return self
 
@@ -72,27 +91,51 @@ class ProjectorDispatch:
         self.program_version = version
         return self
 
-    def project(self, request: cpb.ProjectRequest) -> cpb.ProjectResponse:
-        """``ProjectorService.Project``: fold the run (nothing when its
-        aggregate is not read; fresh again at each tombstone) and answer the
-        finisher's projection payload, none without a finisher. It guards no envelope (decision 14.42).
-        """
-        book = field_of(request, "events") or types_pb2.EventBook()
-        cover = field_of(book, "cover")
+    def project(self, call_: EventCall) -> cpb.ProjectResponse:
+        """``ProjectorService.Project``, one event of it: folded into a fresh
+        projection (not when its aggregate is not read), then what the
+        finisher publishes, none without one. The answer names the event by
+        its sequence."""
+        known_edition(call_.cover)
         projection = self.factory()
-        aggregate = cover.aggregate if cover is not None else ""
-        if not self.aggregates or aggregate in self.aggregates:
-            run: list = []
-            for page in book.pages:
-                if is_tombstone(page):
-                    fold(projection, run, cover, self.events, FOLD_FAILED)
-                    run = []
-                    projection = self.factory()
-                run.append(page)
-            fold(projection, run, cover, self.events, FOLD_FAILED)
-        if self.finisher is None:
-            return cpb.ProjectResponse()
-        out = call(PageContext(cover), self.finisher, projection, book)
-        return cpb.ProjectResponse(
-            projection=out if hasattr(out, "type_url") else pack(out)
-        )
+        ctx = PageContext.of(call_.cover, call_.event)
+        if not self.aggregates or call_.cover.aggregate in self.aggregates:
+            self._fold(projection, call_.event, ctx)
+        response = cpb.ProjectResponse(sequence=ctx.sequence)
+        if self.finisher is not None:
+            book = types_pb2.EventBook(cover=call_.cover, pages=[call_.event])
+            response.publish.extend(call(ctx, self._finished, projection, book))
+        return response
+
+    def _finished(self, projection, book) -> list:
+        answer = self.finisher(projection, book)
+        if answer is None:
+            return []
+        if isinstance(answer, Message):
+            return [as_any(answer)]
+        return [as_any(one) for one in answer]
+
+    def _fold(self, projection, page: types_pb2.EventPage, ctx: PageContext) -> None:
+        """``page``'s event through the fold of its type, if there is one."""
+        event = page_event(page)
+        if event is None:
+            return
+        thunk = self.events.get(type_name(event.type_url))
+        if thunk is None:
+            missing = unwritten(event)
+            if missing is not None:
+                raise missing
+            _log.warning("event_without_handler: %s", event.type_url)
+            return
+        readable(page.serialization, event.type_url)
+        try:
+            with handling(ctx):
+                written(event, thunk)(projection, event, ctx)
+        except CodedError as failed:
+            if failed.code == ANSWER_UNWRITTEN or failed.grpc in RETRYABLE:
+                # Not written, or a failure that says it may pass: as it is,
+                # for the event to be tried again.
+                raise of_kind(failed, "event") from None
+            raise fold_failed(FOLD_FAILED, projection, event, ctx, failed) from None
+        except Exception as exc:  # noqa: BLE001 - the fold's cause, coded
+            raise fold_failed(FOLD_FAILED, projection, event, ctx, exc) from None

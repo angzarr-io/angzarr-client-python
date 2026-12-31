@@ -30,12 +30,11 @@ from angzarr_client.proto.io.angzarr.component.v1 import (
     command_handler_pb2,
     component_pb2,
     policy_pb2,
-    process_manager_pb2,
     projector_pb2,
+    reactor_pb2,
     upcaster_pb2,
 )
 from angzarr_client.proto.io.angzarr.v1 import (
-    meta_pb2,
     options_pb2,
     reasons_pb2,
     types_pb2,
@@ -67,12 +66,11 @@ _SHARED_FRAMEWORK = [
     types_pb2,
     options_pb2,
     reasons_pb2,
-    meta_pb2,
     command_handler_pb2,
     component_pb2,
     policy_pb2,
-    process_manager_pb2,
     projector_pb2,
+    reactor_pb2,
     upcaster_pb2,
 ]
 

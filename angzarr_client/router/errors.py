@@ -10,8 +10,10 @@ router's own keys) or a bug the handler marks retryable
 handler-chosen ABORTED (ABORTED is the coordinator's alone): a key business
 code raises of its own is a bug's cause. :class:`UnclassifiedError` is a
 failure business code does not classify; any other exception escaping
-business code is Python's panic, ``ANGZARR_REASON_UNHANDLED_HANDLER_ERROR``
-with cause ``ANGZARR_REASON_HANDLER_PANICKED`` (decision 14.42, C-0669).
+business code is Python's panic, UNAVAILABLE
+``ANGZARR_REASON_UNHANDLED_HANDLER_ERROR`` with cause
+``ANGZARR_REASON_HANDLER_PANICKED`` (diagnostics.md section 3): logic that
+crashes may pass.
 What escaped is logged here, never answered. The router answers a status
 and a key and never classifies them: the four classes are the
 coordinator's (decision 14.42).
@@ -26,7 +28,7 @@ from google.protobuf import any_pb2
 from google.rpc import error_details_pb2, status_pb2
 
 from ..diagnostic import display
-from ..proto.io.angzarr.v1 import reason_args
+from ..proto.io.angzarr.v1 import reason_args, types_pb2
 from ..proto.io.angzarr.v1.reasons_pb2 import AngzarrReason
 
 _log = logging.getLogger(__name__)
@@ -43,14 +45,22 @@ UNHANDLED_HANDLER_ERROR = _key(AngzarrReason.ANGZARR_REASON_UNHANDLED_HANDLER_ER
 HANDLER_PANICKED = _key(AngzarrReason.ANGZARR_REASON_HANDLER_PANICKED)
 FOLD_FAILED = _key(AngzarrReason.ANGZARR_REASON_FOLD_FAILED)
 FOLD_FAILED_EMITTED = _key(AngzarrReason.ANGZARR_REASON_FOLD_FAILED_EMITTED)
-PERSISTED_EVENT_CORRUPT = _key(AngzarrReason.ANGZARR_REASON_PERSISTED_EVENT_CORRUPT)
-ANY_DECODE_FAILED = _key(AngzarrReason.ANGZARR_REASON_ANY_DECODE_FAILED)
+PAYLOAD_UNDECODABLE = _key(AngzarrReason.ANGZARR_REASON_PAYLOAD_UNDECODABLE)
+FORMAT_UNSUPPORTED = _key(AngzarrReason.ANGZARR_REASON_FORMAT_UNSUPPORTED)
+NOT_ITS_STREAM = _key(AngzarrReason.ANGZARR_REASON_NOT_ITS_STREAM)
 UNKNOWN_COMMAND_TYPE = _key(AngzarrReason.ANGZARR_REASON_UNKNOWN_COMMAND_TYPE)
 NO_FACT_HANDLER = _key(AngzarrReason.ANGZARR_REASON_NO_FACT_HANDLER)
 NO_REFUSAL_HANDLER = _key(AngzarrReason.ANGZARR_REASON_NO_REFUSAL_HANDLER)
 NO_COMPONENT_OF_KIND = _key(AngzarrReason.ANGZARR_REASON_NO_COMPONENT_OF_KIND)
 NO_HANDLERS_REGISTERED = _key(AngzarrReason.ANGZARR_REASON_NO_HANDLERS_REGISTERED)
 DUPLICATE_COMPONENT = _key(AngzarrReason.ANGZARR_REASON_DUPLICATE_COMPONENT)
+
+# The router's own keys, for what the spec gives none: a stream's delete or
+# end that a handler has no answer for (event-receivers.md section 2.2), a
+# cover naming an edition, and a call whose parts do not make a whole one.
+ANSWER_UNWRITTEN = "ANSWER_UNWRITTEN"
+UNKNOWN_EDITION = "UNKNOWN_EDITION"
+CALL_NOT_WHOLE = "CALL_NOT_WHOLE"
 
 
 class GrpcCode(enum.IntEnum):
@@ -75,7 +85,7 @@ class GrpcCode(enum.IntEnum):
 # The statuses a handler picks for a bug it marks retryable. Not
 # interchangeable: UNAVAILABLE resend, DEADLINE_EXCEEDED resend only if
 # idempotent, RESOURCE_EXHAUSTED wait longer.
-_RETRYABLE = frozenset(
+RETRYABLE = frozenset(
     {GrpcCode.UNAVAILABLE, GrpcCode.DEADLINE_EXCEEDED, GrpcCode.RESOURCE_EXHAUSTED}
 )
 
@@ -88,6 +98,26 @@ def flatten(name: str, key: str, args: dict[str, str]) -> dict[str, str]:
     """``key`` and ``args`` as a wrapped cause named ``name`` (decision
     14.37): the key under ``name``, each arg under ``<name>.<arg>``."""
     return {name: key, **{f"{name}.{arg}": value for arg, value in args.items()}}
+
+
+def diagnostic(key: str, args: dict[str, str]) -> types_pb2.Diagnostic:
+    """``key`` and ``args`` as a typed ``Diagnostic``: each arg as text, and a
+    cause flattened into them (:func:`flatten`) nested again."""
+    cause = reason_args.CAUSE
+    under = f"{cause}."
+    typed = types_pb2.Diagnostic(code=key)
+    for name, value in args.items():
+        if name != cause and not name.startswith(under):
+            typed.typed_args.add(name=name, text=value)
+    if cause in args:
+        beneath = {
+            name.removeprefix(under): value
+            for name, value in args.items()
+            if name.startswith(under)
+        }
+        nested = diagnostic(args[cause], beneath)
+        typed.typed_args.add(name=cause, nested=nested)
+    return typed
 
 
 def declared_status(code: str) -> int:
@@ -118,15 +148,21 @@ class CodedError(Exception):
         super().__init__(display(code, self.extras))
 
     def status(self) -> status_pb2.Status:
-        """The ``google.rpc.Status`` this error travels as: the key is its
-        message and its ``ErrorInfo`` reason, the args its metadata."""
+        """The ``google.rpc.Status`` this error travels as (diagnostics.md
+        section 1): the key is its message and its ``ErrorInfo`` reason, the
+        args its metadata; beside it the one error itself, typed, in a
+        ``DiagnosticList``."""
         info = any_pb2.Any()
         info.Pack(
             error_details_pb2.ErrorInfo(
                 reason=self.code, domain=ERROR_INFO_DOMAIN, metadata=self.extras
             )
         )
-        return status_pb2.Status(code=self.grpc, message=self.code, details=[info])
+        typed = any_pb2.Any()
+        typed.Pack(types_pb2.DiagnosticList(items=[diagnostic(self.code, self.extras)]))
+        return status_pb2.Status(
+            code=self.grpc, message=self.code, details=[info, typed]
+        )
 
 
 def bug(key: str, args: dict[str, str] | None = None) -> CodedError:
@@ -137,13 +173,21 @@ def bug(key: str, args: dict[str, str] | None = None) -> CodedError:
     )
 
 
+def panicked() -> CodedError:
+    """What business code that crashed is answered as: UNAVAILABLE
+    ``ANGZARR_REASON_UNHANDLED_HANDLER_ERROR`` with cause
+    ``ANGZARR_REASON_HANDLER_PANICKED``. A crash may pass."""
+    cause = {reason_args.CAUSE: HANDLER_PANICKED}
+    return CodedError(UNHANDLED_HANDLER_ERROR, GrpcCode.UNAVAILABLE, cause)
+
+
 class Refused(Exception):
     """A command's TYPED refusal: one of its ``refuses`` messages (decision
     14.82), packed. It is the business's answer, never an error status
     (decision 14.124): a command handler raises it, and the router answers
     it OK in ``HandleResponse``'s refused arm, recording nothing. Only a
-    command may refuse: raised by a fact's handler, a policy, a process
-    manager, a projector or an applier, it is a bug whose cause is its key,
+    command may refuse: raised by a fact's handler, a policy, a
+    projector or an applier, it is a bug whose cause is its key,
     the refusal's fully-qualified type (C-0875). Its text is that key."""
 
     def __init__(self, refusal) -> None:
@@ -177,8 +221,8 @@ class RetryableBug(CodedError):
     are the cause, as a :class:`Bug`'s."""
 
     def __init__(self, key: str, status: int, /, **args: object) -> None:
-        if status not in _RETRYABLE:
-            names = ", ".join(sorted(code.name for code in _RETRYABLE))
+        if status not in RETRYABLE:
+            names = ", ".join(sorted(code.name for code in RETRYABLE))
             raise ValueError(
                 f"a retryable bug's status is one of ({names}), not {status!r}"
             )
@@ -194,7 +238,7 @@ class UnclassifiedError(Exception):
     handler error): ``ANGZARR_REASON_UNHANDLED_HANDLER_ERROR`` with no
     cause. Its text stays in the handler's log. Any OTHER exception escaping
     business code is a panic, cause ``ANGZARR_REASON_HANDLER_PANICKED``
-    (decision 14.42, C-0669)."""
+    (decision 14.42)."""
 
 
 def type_name(type_url: str) -> str:
@@ -210,17 +254,29 @@ def pack(msg) -> any_pb2.Any:
 
 
 def any_decode_error(type_url: str, cause: BaseException) -> CodedError:
-    """INTERNAL ``ANGZARR_REASON_ANY_DECODE_FAILED``: bytes that do not
+    """DATA_LOSS ``ANGZARR_REASON_PAYLOAD_UNDECODABLE``: bytes that do not
     decode as the message ``type_url`` names (``message_type``), the protobuf
-    runtime's own text carried verbatim as ``ext_err_txt``."""
+    runtime's own text carried verbatim as ``ext_err_txt``. What the payload
+    is (``kind``) is the router's to add (:func:`of_kind`): it knows what it
+    handed over."""
     return CodedError(
-        ANY_DECODE_FAILED,
+        PAYLOAD_UNDECODABLE,
         None,
         {
+            reason_args.TYPE_URL: type_url,
             reason_args.MESSAGE_TYPE: type_name(type_url),
             reason_args.EXT_ERR_TXT: str(cause),
         },
     )
+
+
+def of_kind(error: CodedError, kind: str) -> CodedError:
+    """``error``, a payload that does not decode naming the ``kind`` of
+    payload it is (``event``, ``command``, ``fact`` or ``snapshot``); any
+    other error as it is."""
+    if error.code != PAYLOAD_UNDECODABLE:
+        return error
+    return CodedError(error.code, error.grpc, {reason_args.KIND: kind, **error.extras})
 
 
 def unknown_type(code: str, type_url: str) -> CodedError:
@@ -229,20 +285,21 @@ def unknown_type(code: str, type_url: str) -> CodedError:
     return CodedError(code, None, {reason_args.TYPE_URL: type_url})
 
 
-def escaped(exc: BaseException) -> CodedError:
+def escaped(exc: BaseException, kind: str = "event") -> CodedError:
     """What an exception escaping business code that may not refuse is
-    answered as: a coded error as itself, a :class:`Refused` as the bug it
+    answered as: a coded error as itself (a payload of ``kind`` that does not
+    decode naming it), a :class:`Refused` as the bug it
     is there, an :class:`UnclassifiedError` as
     ``ANGZARR_REASON_UNHANDLED_HANDLER_ERROR`` with no cause, anything else
     as a panic. Logs what escaped."""
     if isinstance(exc, CodedError):
-        return exc
+        return of_kind(exc, kind)
     if isinstance(exc, Refused):
         return exc.as_bug()
     _log.error("handler_escaped", exc_info=exc)
     if isinstance(exc, UnclassifiedError):
         return CodedError(UNHANDLED_HANDLER_ERROR)
-    return bug(HANDLER_PANICKED)
+    return panicked()
 
 
 def as_cause(exc: BaseException) -> dict[str, str]:
@@ -250,14 +307,15 @@ def as_cause(exc: BaseException) -> dict[str, str]:
     ``ANGZARR_REASON_FOLD_FAILED`` it causes, as Rust's router flattens it: a
     coded error's whole diagnostic (a :class:`Bug` is
     ``ANGZARR_REASON_UNHANDLED_HANDLER_ERROR`` with its own cause beneath,
-    ``cause.cause``), a refusal's key, ``ANGZARR_REASON_HANDLER_PANICKED`` for
-    any other exception, and none for an unclassified error. Logs what
-    escaped."""
+    ``cause.cause``), a refusal's key, and none for an unclassified error,
+    which is logged here. Any other exception is a crash, and raised as one
+    (:func:`panicked`): it is no failure of the fold's own."""
     if isinstance(exc, CodedError):
-        return flatten(reason_args.CAUSE, exc.code, exc.extras)
+        coded = of_kind(exc, "event")
+        return flatten(reason_args.CAUSE, coded.code, coded.extras)
     if isinstance(exc, Refused):
         return {reason_args.CAUSE: exc.key}
     _log.error("applier_escaped", exc_info=exc)
     if isinstance(exc, UnclassifiedError):
         return {}
-    return {reason_args.CAUSE: HANDLER_PANICKED}
+    raise panicked() from None

@@ -20,6 +20,8 @@ STATUS_FORBIDDEN = status is the forbidden value
 
 COMMAND_TYPE_URL_MISSING = command type_url not set
 COMMAND_PAYLOAD_MISSING = command payload not set
+COMMAND_ID_MISSING = command id not set: name one with with_id
+FACT_ID_MISSING = fact id not set: give an external_id or a fact_id, or mark the fields of its type that say which fact it is
 
 ## Conversion
 
@@ -43,6 +45,8 @@ HOST_ALREADY_STARTED = the host is already started
 CHILD_SOCKET_UNSET = a child needs its socket path in { $input }
 CHILD_SOCKET_NOT_UTF8 = the child's socket path is not UTF-8 (bytes { $input })
 
-## Process-manager compensation
+## The router
 
-UNDO_TARGETS_COMMAND = the undo of step "{ $step }" targets { $command }, a command its destination may refuse; an undo must be a fact
+ANSWER_UNWRITTEN = no answer is written for { $event_type }
+UNKNOWN_EDITION = there is no edition "{ $edition }"
+CALL_NOT_WHOLE = the call's parts are missing or out of place

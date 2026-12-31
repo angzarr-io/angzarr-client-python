@@ -34,11 +34,7 @@ def bare_router(seen):
 def test_property_sweep(bare_router, seen):
     for prior_n in range(_BOUND):
         for amount in range(_BOUND):
-            request = fx.increase_command(amount)
-            prior = fx.prior_history(prior_n)
-            if prior is not None:
-                request.history.CopyFrom(prior)
-            answer = bare_router.dispatch_handle(request)
+            answer = fx.dispatch(bare_router, fx.increase_command(amount, prior_n))
             where = f"prior={prior_n} amount={amount}"
             if amount == 0:
                 refused = fx.refused_of(answer)

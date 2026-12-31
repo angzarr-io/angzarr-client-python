@@ -462,11 +462,6 @@ def _then_both_share_connection(state: _World) -> None:
     assert state.domain.query._channel is state.domain._channel
 
 
-@when(parsers.parse('I create a Client connected to "{endpoint}"'))
-def _when_create_full_client(state: _World, endpoint: str) -> None:
-    _when_create_domain_client(state, endpoint)
-
-
 # ---------------------------------------------------------------------------
 # Connection options
 # ---------------------------------------------------------------------------

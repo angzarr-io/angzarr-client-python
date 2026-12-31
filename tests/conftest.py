@@ -1,4 +1,5 @@
-"""Suite-wide guards, and how Gherkin tags become pytest marks.
+"""Suite-wide guards, how Gherkin tags become pytest marks, and the shared
+scenarios this package does not run (:data:`PARKED`).
 
 A test must not leave a timer thread running or a signal handler installed:
 a stray timer that signals the process (or a handler left behind) lands in
@@ -15,9 +16,10 @@ import threading
 
 import pytest
 
-# A spec scenario id (@C-0580, @EU-0012, @EA-0007): an identifier, not a
-# category, so it is not turned into a pytest mark.
-_SCENARIO_ID = re.compile(r"(?:C|EU|EA)-\d+")
+# The id of a spec scenario (@C-0580, @EU-0012, @EA-0007) or rule
+# (@GEN-CLIENT-001): an identifier, not a category, so it is not turned into a
+# pytest mark.
+_SCENARIO_ID = re.compile(r"[A-Z]+(?:-[A-Z]+)*-\d+")
 
 
 # The attribute a scenario function carries its scenario ids in.
@@ -34,6 +36,34 @@ def pytest_bdd_apply_tag(tag, function):
         setattr(function, SCENARIO_IDS_ATTR, ids | {tag})
         return True
     return None
+
+
+def scenario_ids(item) -> frozenset:
+    """The scenario ids (@C-NNNN) of the scenario ``item`` runs."""
+    return getattr(getattr(item, "function", None), SCENARIO_IDS_ATTR, frozenset())
+
+
+#: What of the spec's shared scenarios this package does not run, each with its
+#: reason: a scenario, or the rows of it whose name holds the second part. Each
+#: is a strict xfail, so one that starts passing fails the run until it is taken
+#: off this list. The spec's own ``@parked`` says what angzarr's Rust does not
+#: run and parks nothing here.
+PARKED: dict[tuple[str, str], str] = {
+    ("C-0580", "[reactor-"): "this package has no reactor to register",
+    ("C-0243", ""): "a query's answer, an EventBook, has no field for a snapshot",
+    ("C-0336", ""): "connect() takes no connect timeout",
+    ("C-0337", ""): "connect() takes no keep-alive option",
+    ("C-2150", "-Rust-"): "a row of Rust's, whose compiler refuses it",
+}
+
+
+def pytest_collection_modifyitems(items):
+    for item in items:
+        ids = scenario_ids(item)
+        for (tag, part), reason in PARKED.items():
+            if tag in ids and part in item.name:
+                why = f"parked ({tag}): {reason}"
+                item.add_marker(pytest.mark.xfail(strict=True, reason=why))
 
 
 _SIGNALS = (signal.SIGTERM, signal.SIGINT)

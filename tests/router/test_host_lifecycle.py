@@ -33,24 +33,21 @@ from angzarr_client.host import (
 )
 from angzarr_client.proto.io.angzarr.component.v1 import (
     command_handler_pb2,
-    command_handler_pb2_grpc,
     policy_pb2,
-    policy_pb2_grpc,
-    process_manager_pb2,
-    process_manager_pb2_grpc,
     projector_pb2,
-    projector_pb2_grpc,
 )
 from angzarr_client.proto.io.angzarr.v1 import types_pb2
+from angzarr_client.readiness import LIVENESS_SERVICE, READINESS_SERVICE
 from angzarr_client.router import CodedError, GrpcCode, Router
 
 from . import contract as fx
 from .contract import TEST_PROGRAM_VERSION, described
-from .test_host import _counter_host, _error_info, _increased_book, _wait_serving
+from .gen import counter_pb2
+from .test_host import _counter_host, _error_info, _wait_serving
 
 # The descriptor a scripted component registers with.
 _DESCRIPTOR = types_pb2.ComponentDescriptor(
-    name="Scripted", rules_version=TEST_PROGRAM_VERSION
+    name="Scripted", program_version=TEST_PROGRAM_VERSION
 )
 _SERVING = health_pb2.HealthCheckResponse.SERVING
 _NOT_SERVING = health_pb2.HealthCheckResponse.NOT_SERVING
@@ -60,9 +57,7 @@ _RESPONSES = {
     "dispatch_handle": command_handler_pb2.HandleResponse,
     "dispatch_record": command_handler_pb2.RecordResponse,
     "dispatch_react": policy_pb2.ReactResponse,
-    "dispatch_react_to_refusal": policy_pb2.ReactResponse,
-    "dispatch_pm_react": process_manager_pb2.ProcessManagerResponse,
-    "dispatch_pm_react_to_refusal": process_manager_pb2.ProcessManagerResponse,
+    "dispatch_handle_refusal": policy_pb2.HandleRefusalResponse,
     "dispatch_project": projector_pb2.ProjectResponse,
 }
 
@@ -83,9 +78,6 @@ class _ScriptedRouter:
         pass
 
     def register_policy(self, dispatch) -> None:
-        pass
-
-    def register_process_manager(self, dispatch) -> None:
         pass
 
     def register_projector(self, dispatch) -> None:
@@ -203,9 +195,14 @@ def _aggregate_host(answer, **kwargs) -> tuple[ComponentHost, _ScriptedRouter]:
 
 
 def _command(domain: str = "counter"):
-    command = fx.increase_command(1)
-    command.command.cover.aggregate = domain
-    return command
+    parts = fx.increase_command(1)
+    fx.input_book(parts).cover.aggregate = domain
+    return parts
+
+
+def _in_flight(channel, parts, timeout=5):
+    """A command's call, started and not waited for."""
+    return fx.rpc(channel, parts).future(iter(parts), timeout=timeout)
 
 
 def _loop_threads() -> list[threading.Thread]:
@@ -224,9 +221,7 @@ def test_dispatch_runs_on_the_hosts_dispatch_workers(hosts):
 
     host, _router = _aggregate_host(answer)
     channel = hosts(host)
-    command_handler_pb2_grpc.CommandHandlerServiceStub(channel).Handle(
-        _command(), timeout=5
-    )
+    fx.send(channel, _command())
     assert len(seen) == 1
     assert re.fullmatch(r"angzarr-dispatch_\d+", seen[0]), seen
 
@@ -239,8 +234,8 @@ def test_dispatch_runs_on_the_hosts_dispatch_workers(hosts):
 def test_max_workers_bounds_concurrent_dispatches(hosts, kwargs, calls, bound):
     gate = _Gate()
     host, _router = _aggregate_host(gate, **kwargs)
-    stub = command_handler_pb2_grpc.CommandHandlerServiceStub(hosts(host))
-    futures = [stub.Handle.future(_command(), timeout=20) for _ in range(calls)]
+    channel = hosts(host)
+    futures = [_in_flight(channel, _command(), 20) for _ in range(calls)]
     try:
         assert _until(lambda: gate.active >= bound)
         time.sleep(0.3)
@@ -254,8 +249,8 @@ def test_max_workers_bounds_concurrent_dispatches(hosts, kwargs, calls, bound):
 def test_stop_waits_for_a_running_dispatch_even_with_no_grace(hosts):
     gate = _Gate()
     host, _router = _aggregate_host(gate)
-    stub = command_handler_pb2_grpc.CommandHandlerServiceStub(hosts(host))
-    future = stub.Handle.future(_command(), timeout=10)
+    channel = hosts(host)
+    future = _in_flight(channel, _command(), 10)
     assert gate.entered.wait(5)
     stopper = threading.Thread(target=host.stop, kwargs={"grace": 0}, daemon=True)
     stopper.start()
@@ -277,13 +272,18 @@ def test_stop_lets_an_in_flight_call_finish_and_stays_not_serving(monkeypatch, h
     monkeypatch.setenv("ANGZARR_READINESS_PROBE_INTERVAL", "0.02")
     gate = _Gate()
     host, _router = _aggregate_host(gate)
-    stub = command_handler_pb2_grpc.CommandHandlerServiceStub(hosts(host))
-    future = stub.Handle.future(_command(), timeout=5)
+    channel = hosts(host)
+    future = _in_flight(channel, _command(), 5)
     assert gate.entered.wait(5)
     before = len(host.health_history(""))
+    alive = host.health_history(LIVENESS_SERVICE)
     stopper = threading.Thread(target=host.stop, kwargs={"grace": 5}, daemon=True)
     stopper.start()
+    # The drain has begun: nothing new is to be sent, and nobody is to restart
+    # what is only finishing its work.
+    assert _until(lambda: host.health_status(READINESS_SERVICE) == _NOT_SERVING)
     time.sleep(0.3)
+    assert host.health_history(LIVENESS_SERVICE) == alive == [_SERVING]
     gate.release.set()
     assert future.result() == command_handler_pb2.HandleResponse()
     stopper.join(10)
@@ -291,13 +291,14 @@ def test_stop_lets_an_in_flight_call_finish_and_stays_not_serving(monkeypatch, h
     during_stop = host.health_history("")[before:]
     first_down = during_stop.index(_NOT_SERVING)
     assert during_stop[first_down:] == [_NOT_SERVING]
+    assert host.health_history(LIVENESS_SERVICE) == [_SERVING, _NOT_SERVING]
 
 
-def _two_calls_racing_the_grace(stub, gate):
+def _two_calls_racing_the_grace(channel, gate):
     """Put two calls in flight: one releasable at 'early', one at 'late'."""
     gate.releases = {"early": threading.Event(), "late": threading.Event()}
-    early = stub.Handle.future(_command("early"), timeout=20)
-    late = stub.Handle.future(_command("late"), timeout=20)
+    early = _in_flight(channel, _command("early"), 20)
+    late = _in_flight(channel, _command("late"), 20)
     assert _until(lambda: gate.active == 2)
     return early, late
 
@@ -318,8 +319,8 @@ def _outcome(future) -> grpc.StatusCode:
 def test_stop_grace_defaults_to_five_seconds(hosts):
     gate = _Gate()
     host, _router = _aggregate_host(gate)
-    stub = command_handler_pb2_grpc.CommandHandlerServiceStub(hosts(host))
-    early, late = _two_calls_racing_the_grace(stub, gate)
+    channel = hosts(host)
+    early, late = _two_calls_racing_the_grace(channel, gate)
     _release_around_five_seconds(gate)
     _within(host.stop, timeout=15)
     assert (_outcome(early), _outcome(late)) == (
@@ -338,9 +339,9 @@ def test_a_dispatch_failure_is_logged_through_the_hosts_logger(hosts):
         raise RuntimeError("boom")
 
     host, _router = _aggregate_host(answer, logger=logger)
-    stub = command_handler_pb2_grpc.CommandHandlerServiceStub(hosts(host))
+    channel = hosts(host)
     with pytest.raises(grpc.RpcError):
-        stub.Handle(_command(), timeout=5)
+        fx.send(channel, _command())
     assert logger.records == [("error", "dispatch_failed", {"error": "boom"})]
 
 
@@ -373,9 +374,9 @@ def test_the_default_logger_is_the_host_modules_structlog_logger(
         raise RuntimeError("boom")
 
     host, _router = _aggregate_host(answer)
-    stub = command_handler_pb2_grpc.CommandHandlerServiceStub(hosts(host))
+    channel = hosts(host)
     with pytest.raises(grpc.RpcError):
-        stub.Handle(_command(), timeout=5)
+        fx.send(channel, _command())
     assert names == [("angzarr_client.host",)]
     assert events == [{"event": "dispatch_failed", "error": "boom"}]
 
@@ -397,62 +398,27 @@ def _register(kind: str, host: ComponentHost) -> None:
     getattr(host, f"add_{kind}")(SimpleNamespace(name="scripted"), _DESCRIPTOR)
 
 
+_PAGES = fx.event_pages(counter_pb2.Increased(), [0])
+_COVER = fx.cover_of("counter", "c-1")
+
+# Each call of a component: its kind and what it is sent.
 _CALLS = {
-    "handle": (
-        "aggregate",
-        lambda ch: command_handler_pb2_grpc.CommandHandlerServiceStub(ch).Handle(
-            _command(), timeout=5
-        ),
-    ),
-    "record": (
-        "aggregate",
-        lambda ch: command_handler_pb2_grpc.CommandHandlerServiceStub(ch).Record(
-            fx.ledger_fact("Increased", 0), timeout=5
-        ),
-    ),
-    "policy": (
-        "policy",
-        lambda ch: policy_pb2_grpc.PolicyServiceStub(ch).React(
-            policy_pb2.ReactRequest(), timeout=5
-        ),
-    ),
-    "policy_refusal": (
-        "policy",
-        lambda ch: policy_pb2_grpc.PolicyServiceStub(ch).ReactToRefusal(
-            types_pb2.RefusedCommand(), timeout=5
-        ),
-    ),
-    "process_manager": (
-        "process_manager",
-        lambda ch: process_manager_pb2_grpc.ProcessManagerServiceStub(ch).React(
-            process_manager_pb2.ProcessManagerRequest(), timeout=5
-        ),
-    ),
-    "process_manager_refusal": (
-        "process_manager",
-        lambda ch: process_manager_pb2_grpc.ProcessManagerServiceStub(
-            ch
-        ).ReactToRefusal(
-            process_manager_pb2.ProcessManagerReactToRefusalRequest(), timeout=5
-        ),
-    ),
-    "projector": (
-        "projector",
-        lambda ch: projector_pb2_grpc.ProjectorServiceStub(ch).Project(
-            projector_pb2.ProjectRequest(), timeout=5
-        ),
-    ),
+    "handle": ("aggregate", _command()),
+    "record": ("aggregate", fx.ledger_fact("Increased", 0)),
+    "react": ("policy", fx.react_parts(_COVER, _PAGES)),
+    "handle_refusal": ("policy", [types_pb2.RefusedCommand()]),
+    "project": ("projector", fx.project_parts(_COVER, _PAGES)),
 }
 
 
 @pytest.mark.parametrize("call", sorted(_CALLS))
 def test_every_rpc_reports_a_coded_router_failure_as_its_status(hosts, call):
-    kind, invoke = _CALLS[call]
+    kind, parts = _CALLS[call]
     host = ComponentHost(_ScriptedRouter(_fail), program_version=TEST_PROGRAM_VERSION)
     _register(kind, host)
     channel = hosts(host)
     with pytest.raises(grpc.RpcError) as err:
-        invoke(channel)
+        fx.send(channel, parts)
     assert err.value.code() == grpc.StatusCode.FAILED_PRECONDITION
     assert err.value.details() == "SCRIPTED_FAILURE"
     info = _error_info(err.value)
@@ -464,8 +430,10 @@ _UNIMPLEMENTED = CodedError(
 )
 
 
-@pytest.mark.parametrize("kind", ["aggregate", "policy"])
-def test_an_unimplemented_dispatch_is_reported_not_acknowledged(hosts, kind):
+@pytest.mark.parametrize("call", ["handle", "react"])
+def test_an_unimplemented_dispatch_is_reported_not_acknowledged(hosts, call):
+    kind, parts = _CALLS[call]
+
     def answer(_kind, *args):
         raise _UNIMPLEMENTED
 
@@ -473,14 +441,7 @@ def test_an_unimplemented_dispatch_is_reported_not_acknowledged(hosts, kind):
     _register(kind, host)
     channel = hosts(host)
     with pytest.raises(grpc.RpcError) as err:
-        if kind == "policy":
-            policy_pb2_grpc.PolicyServiceStub(channel).React(
-                policy_pb2.ReactRequest(), timeout=5
-            )
-        else:
-            command_handler_pb2_grpc.CommandHandlerServiceStub(channel).Handle(
-                _command(), timeout=5
-            )
+        fx.send(channel, parts)
     assert err.value.code() == grpc.StatusCode.UNIMPLEMENTED
     assert _error_info(err.value).reason == "ANGZARR_REASON_NO_COMPONENT_OF_KIND"
 
@@ -488,11 +449,8 @@ def test_an_unimplemented_dispatch_is_reported_not_acknowledged(hosts, kind):
 def test_a_policy_answers_no_output_to_an_event_it_does_not_consume(hosts):
     host = ComponentHost(Router(), program_version=TEST_PROGRAM_VERSION)
     host.add_policy(*described(fx.order_policy([])))
-    stub = policy_pb2_grpc.PolicyServiceStub(hosts(host))
-    book = _increased_book("elsewhere")
-    book.pages[0].event.type_url = "/test.counter.Unconsumed"
-    answer = stub.React(policy_pb2.ReactRequest(events=book), timeout=5)
-    assert answer == policy_pb2.ReactResponse()
+    parts = fx.policy_event_source("test.counter.Unconsumed", 3)
+    assert fx.send(hosts(host), parts) == [policy_pb2.ReactResponse(sequence=fx.seq(3))]
 
 
 # --- state before start, exact configuration errors -------------------------
@@ -649,8 +607,7 @@ def test_run_logs_start_and_shutdown_and_restores_signal_handlers():
     outcome: dict = {}
 
     def script(channel):
-        stub = command_handler_pb2_grpc.CommandHandlerServiceStub(channel)
-        future = stub.Handle.future(_command(), timeout=10)
+        future = _in_flight(channel, _command(), 10)
         assert gate.entered.wait(5)
         os.kill(os.getpid(), signal.SIGTERM)
         try:
@@ -694,8 +651,7 @@ def test_run_grace_defaults_to_five_seconds():
     outcomes: list[grpc.StatusCode] = []
 
     def script(channel):
-        stub = command_handler_pb2_grpc.CommandHandlerServiceStub(channel)
-        early, late = _two_calls_racing_the_grace(stub, gate)
+        early, late = _two_calls_racing_the_grace(channel, gate)
         os.kill(os.getpid(), signal.SIGTERM)
         _release_around_five_seconds(gate)
         outcomes.extend([_outcome(early), _outcome(late)])

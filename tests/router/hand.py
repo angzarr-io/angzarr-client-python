@@ -5,15 +5,10 @@ tests/router/child_hand.py runs them as child processes)."""
 
 from __future__ import annotations
 
-from angzarr_client import ProcessManagerDeclares
 from angzarr_client.router import (
     PolicyDispatch,
-    ProcessManagerDispatch,
     ProjectorDispatch,
-    Reaction,
-    Rebuilder,
     command,
-    fact,
 )
 
 from . import contract as fx
@@ -30,7 +25,7 @@ def totals() -> ProjectorDispatch:
         view.count += 1
 
     return (
-        ProjectorDispatch("totals", counter_pb2.CounterProjectorState)
+        ProjectorDispatch("totals", counter_pb2.CounterState)
         .for_aggregates("alpha", "beta")
         .on_event(INCREASED, increased)
         .finish(lambda view, _book: view)
@@ -39,51 +34,19 @@ def totals() -> ProjectorDispatch:
 
 def reserving() -> PolicyDispatch:
     """Each Increased of "alpha" becomes a Reserve for "beta"; a refused
-    Reserve becomes the fact StockUnavailable for the trigger's stream."""
+    Reserve becomes the fact RecordStockUnavailable for the stream that led to
+    it."""
 
-    def refused(_command, _refusal, ctx):
-        root = ctx.trigger.cover.root if ctx.trigger.cover is not None else None
-        return [fact(root, order_pb2.StockUnavailable(item="x"))]
+    def refused(_command, _refusal, _ctx):
+        return order_pb2.RecordStockUnavailable(item="x")
 
     return (
-        PolicyDispatch("reserving", "beta")
+        PolicyDispatch("reserving")
         .on_event(
             "alpha",
             INCREASED,
             lambda _e, _c: [command(BETA_ROOT, counter_pb2.Reserve())],
         )
-        .sending("test.counter.Reserve", "orders.v1.StockUnavailable")
+        .sending("test.counter.Reserve", "orders.v1.RecordStockUnavailable")
         .on_refused(refused)
-    )
-
-
-def fulfilment() -> ProcessManagerDispatch:
-    """Each OrderPlaced starts fulfilment: its own FulfillmentStarted and a
-    ReserveStock for the inventory."""
-
-    def started_one(state, _event):
-        state.placed += 1
-
-    def placed(_event, _state, _ctx):
-        return Reaction(
-            events=[order_pb2.FulfillmentStarted()],
-            outputs=[
-                command(fx.uuid_of("inv-7"), order_pb2.ReserveStock(item="apple"))
-            ],
-        )
-
-    rebuilder = Rebuilder(order_pb2.FulfillmentState).apply(
-        order_pb2.FulfillmentStarted.DESCRIPTOR.full_name, started_one
-    )
-    return ProcessManagerDispatch("fulfilment", "fulfilment", rebuilder).on_event(
-        order_pb2.OrderPlaced.DESCRIPTOR.full_name, placed
-    )
-
-
-def fulfilment_declares() -> ProcessManagerDeclares:
-    """What the fulfilment PM's descriptor declares beside its table."""
-    return ProcessManagerDeclares(
-        input_aggregates=["order"],
-        starting_types=[order_pb2.OrderPlaced],
-        sends=[order_pb2.ReserveStock],
     )
