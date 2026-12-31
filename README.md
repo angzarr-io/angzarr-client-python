@@ -66,6 +66,26 @@ host.add_aggregate(new_thing_aggregate_dispatch(ThingLogicImpl()), DESCRIPTOR)
 host.run()   # binds the transport the environment selects; stops on SIGTERM / SIGINT
 ```
 
+The library logs through Python's `logging`, under its modules' names
+(`angzarr.host`, ...): each line is a stable key, everything variable a field in
+`extra`, whose names have dots (`angzarr.message.type`). It configures nothing
+itself. `configure_logging()` writes each line from info on, yours too, to stdout
+as a JSON object. To send them elsewhere, give the root logger another handler
+instead:
+
+```python
+root = logging.getLogger()
+root.setLevel(logging.INFO)
+# Your own, any `logging.Handler`:
+root.addHandler(my_handler)
+# OpenTelemetry's, each field an attribute, `provider` a LoggerProvider
+# (opentelemetry.instrumentation.logging.handler):
+root.addHandler(LoggingHandler(logger_provider=provider))
+# structlog's formatter, on any handler:
+my_handler.setFormatter(structlog.stdlib.ProcessorFormatter(
+    processor=structlog.dev.ConsoleRenderer(), foreign_pre_chain=[structlog.stdlib.ExtraAdder()]))
+```
+
 A host serves exactly ONE component (one business process is one
 component): `add_policy`, `add_projector` or `add_reactor` instead of `add_aggregate`,
 each with its descriptor. Each kind is served on its own service: an

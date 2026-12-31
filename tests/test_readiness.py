@@ -12,6 +12,7 @@ import asyncio
 
 from grpc_health.v1 import health_pb2
 
+from angzarr import _log_fields as log_fields
 from angzarr.readiness import (
     DEFAULT_PROBE_INTERVAL,
     DEFAULT_PROBE_TIMEOUT,
@@ -269,20 +270,18 @@ class TestRunSupervisor:
         # Probe was called multiple times — the supervisor stayed alive.
         assert raiser.calls >= 2
         assert all(status == NOT_SERVING for _, status in health.calls)
-        # Audit #90: panic logged at WARN (not ERROR) with structured
-        # `probe` + `error` fields rather than a traceback. Mirrors
-        # Rust's `warn!(probe, error=%msg, "readiness probe panicked")`.
+        # A warning, not an error, as in Rust: the host serves on, not ready.
         panic_records = [
             r
             for r in caplog.records
-            if "panicked" in r.getMessage()
+            if r.getMessage() == "readiness_probe_panicked"
             and r.levelname == "WARNING"
-            and getattr(r, "probe", None) == "raiser"
-            and getattr(r, "error", None)
+            and vars(r).get(log_fields.PROBE) == "raiser"
+            and isinstance(r.exc_info[1], RuntimeError)
         ]
         assert panic_records, (
-            "expected a WARN 'readiness probe panicked' log with structured "
-            "probe + error fields"
+            "expected a WARN 'readiness_probe_panicked' log with its "
+            "probe and what it raised"
         )
 
     async def test_logs_distinct_warning_on_timeout(self, caplog) -> None:
@@ -306,12 +305,12 @@ class TestRunSupervisor:
                 pass
 
         assert any(
-            "timed out" in r.getMessage() for r in caplog.records
-        ), "expected a 'readiness probe timed out' log"
-        # No "readiness probe failed" log on the timeout path — the cause
+            r.getMessage() == "readiness_probe_timed_out" for r in caplog.records
+        ), "expected a 'readiness_probe_timed_out' log"
+        # No "readiness_probe_failed" log on the timeout path — the cause
         # warning is sufficient (audit #82 design call).
         assert not any(
-            "readiness probe failed" in r.getMessage() for r in caplog.records
+            r.getMessage() == "readiness_probe_failed" for r in caplog.records
         )
 
     async def test_logs_distinct_warning_on_probe_false(self, caplog) -> None:
@@ -334,10 +333,12 @@ class TestRunSupervisor:
             except asyncio.CancelledError:
                 pass
 
-        # Probe-returned-False path produces "readiness probe failed", NOT
+        # Probe-returned-False path produces "readiness_probe_failed", NOT
         # "timed out" / "raised".
-        assert any("readiness probe failed" in r.getMessage() for r in caplog.records)
-        assert not any("timed out" in r.getMessage() for r in caplog.records)
+        assert any(r.getMessage() == "readiness_probe_failed" for r in caplog.records)
+        assert not any(
+            r.getMessage() == "readiness_probe_timed_out" for r in caplog.records
+        )
 
 
 # ---------------------------------------------------------------------------

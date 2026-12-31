@@ -37,7 +37,6 @@ dependencies = [
     "googleapis-common-protos>=1.65",
     # protocolbuffers/python:v35.1 gencode targets the protobuf 7.x runtime.
     "protobuf>=7.35.1,<8",
-    "structlog>=24.0.0",
 ]
 
 [project.urls]
@@ -132,6 +131,7 @@ markers = [
 [tool.mutmut]
 source_paths = [
     "angzarr/_ids.py",
+    "angzarr/_log_fields.py",
     "angzarr/_metadata.py",
     "angzarr/_stop_signals.py",
     "angzarr/_times.py",

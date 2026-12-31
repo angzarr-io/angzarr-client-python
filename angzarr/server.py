@@ -4,23 +4,53 @@ itself is :class:`angzarr.host.ComponentHost`."""
 
 from __future__ import annotations
 
+import json
+import logging
 import os
+import sys
+from datetime import UTC, datetime
 
-import structlog
+# What a log record has itself; the rest is what its ``extra`` gave it.
+_RECORDS_OWN = {*vars(logging.makeLogRecord({})), "message", "asctime", "taskName"}
+
+
+def _shown(value):
+    """``value`` if JSON takes it, else as Python shows it."""
+    try:
+        return json.loads(json.dumps(value, default=repr, allow_nan=False))
+    except Exception:  # noqa: BLE001 - whatever it is, the line is written
+        return repr(value)
+
+
+class _JsonLines(logging.Formatter):
+    """A record as a JSON object: ``timestamp`` in UTC, ``level``, ``logger``,
+    ``event``, its key, then each field under its name, and ``exception``. A
+    field of one of these names has an underscore after it."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        at = datetime.fromtimestamp(record.created, UTC)
+        line = {
+            "timestamp": at.isoformat(timespec="microseconds").replace("+00:00", "Z"),
+            "level": record.levelname.lower(),
+            "logger": record.name,
+            "event": record.getMessage(),
+        }
+        for name, value in vars(record).items():
+            if name not in _RECORDS_OWN:
+                clashes = name in line or name == "exception"
+                line[f"{name}_" if clashes else name] = _shown(value)
+        if record.exc_info and record.exc_info[0]:
+            line["exception"] = self.formatException(record.exc_info)
+        return json.dumps(line)
 
 
 def configure_logging() -> None:
-    """Configure structlog with JSON rendering and ISO timestamps."""
-    structlog.configure(
-        processors=[
-            structlog.stdlib.add_log_level,
-            structlog.processors.TimeStamper(fmt="iso"),
-            structlog.processors.JSONRenderer(),
-        ],
-        wrapper_class=structlog.make_filtering_bound_logger(0),
-        context_class=dict,
-        logger_factory=structlog.PrintLoggerFactory(),
-    )
+    """Write each line that is logged, from info on, to stdout as a JSON object,
+    in place of the handlers that the root logger has. For the program to call:
+    the library configures nothing itself."""
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(_JsonLines())
+    logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
 
 
 #: Audit #77: env var name for the full TCP bind address override

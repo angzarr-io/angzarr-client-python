@@ -25,10 +25,11 @@ from collections.abc import Sequence
 from decimal import Decimal
 from typing import Any
 
+from . import _log_fields as log_fields
 from .error_codes import codes, keys
 from .router.errors import Bug, GrpcCode
 
-_LOG = logging.getLogger(__name__)
+_log = logging.getLogger(__name__)
 
 # Numeric types accepted by `require_positive` / `require_non_negative`.
 # Mirrors Rust's generic `<T: PartialOrd>` bound which accepts any
@@ -41,20 +42,14 @@ _Numeric = int | float | Decimal
 def _reject(
     field: str, predicate: str, status: GrpcCode, code: str, args: dict[str, str]
 ) -> Bug:
-    """The bug caused by ``code`` with ``args``, after a
-    structured info-level log of it.
-
-    The structured fields ride on the LogRecord's ``extra`` so JSON /
-    structured handlers can index them; the formatted message stays
-    human-readable for plain-text logs.
-    """
-    _LOG.info(
-        "validation rejection: %s",
-        code,
+    """The bug caused by ``code`` with ``args``, logged at info."""
+    _log.info(
+        "validation_rejected",
         extra={
-            "field": field,
-            "predicate": predicate,
-            "status_code": status.name,
+            log_fields.ERROR_TYPE: code,
+            log_fields.FIELD: field,
+            log_fields.PREDICATE: predicate,
+            log_fields.STATUS_CODE: status.name,
         },
     )
     return Bug(code, **args)

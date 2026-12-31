@@ -6,10 +6,10 @@ import json
 import logging
 import os
 import types
-from datetime import datetime
+from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
-import structlog
 
 from angzarr import server as srv
 
@@ -187,49 +187,81 @@ class TestResolveBindAddress:
         assert srv.resolve_bind_address() == "0.0.0.0:1234"
 
 
-class TestConfigureLogging:
-    def test_calls_structlog_configure(self, monkeypatch) -> None:
-        import structlog
-
-        called = {}
-
-        def fake_configure(**kwargs):
-            called.update(kwargs)
-
-        monkeypatch.setattr(structlog, "configure", fake_configure)
-        srv.configure_logging()
-        assert "processors" in called
-        assert called["context_class"] is dict
-
-
 @pytest.fixture
-def structlog_config():
-    saved = structlog.get_config()
-    yield
-    structlog.configure(**saved)
+def lines(capsys):
+    """What was written to stdout since, a JSON object for each line. The
+    logging that was configured before is put back after the test."""
+    root = logging.getLogger()
+    handlers, level = root.handlers[:], root.level
+    root.handlers = []
+    yield lambda: [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    root.handlers = handlers
+    root.setLevel(level)
 
 
-class TestConfigureLoggingEffects:
-    def test_replaces_a_prior_configuration_with_json_lines_on_stdout(
-        self, structlog_config, capsys
-    ) -> None:
-        # A prior configuration that would drop or swallow everything.
-        structlog.configure(
-            processors=[],
-            wrapper_class=structlog.make_filtering_bound_logger(logging.CRITICAL),
-            logger_factory=structlog.ReturnLoggerFactory(),
-        )
+class TestConfigureLogging:
+    def test_a_line_is_a_json_object_on_stdout(self, lines) -> None:
         srv.configure_logging()
-        log = structlog.get_logger()
-        log.debug("probe_debug", n=1)
-        log.info("probe_info", k="v")
-        lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-        assert [(r["event"], r["level"]) for r in lines] == [
-            ("probe_debug", "debug"),
-            ("probe_info", "info"),
-        ]
-        assert (lines[0]["n"], lines[1]["k"]) == (1, "v")
-        assert set(lines[1]) == {"event", "level", "timestamp", "k"}
-        for record in lines:
-            assert isinstance(record["timestamp"], str)
-            assert datetime.fromisoformat(record["timestamp"]).year >= 2024
+        before = datetime.now(UTC)
+        logging.getLogger("shop").info("order_shipped", extra={"order": 7, "to": "NL"})
+        (line,) = lines()
+        assert before <= datetime.fromisoformat(line.pop("timestamp"))
+        assert line == {
+            "level": "info",
+            "logger": "shop",
+            "event": "order_shipped",
+            "order": 7,
+            "to": "NL",
+        }
+
+    def test_an_exception_comes_out_whole(self, lines) -> None:
+        srv.configure_logging()
+        try:
+            raise KeyError("gone")
+        except KeyError as exc:
+            logging.getLogger("shop").error("order_failed", exc_info=exc)
+        (line,) = lines()
+        assert line["exception"].startswith("Traceback (most recent call last):")
+        assert line["exception"].endswith("KeyError: 'gone'")
+
+    def test_it_replaces_what_was_configured_and_twice_is_once(self, lines) -> None:
+        # Else each line comes out once more for each handler there was.
+        logging.basicConfig(level=logging.CRITICAL, format="plain")
+        srv.configure_logging()
+        srv.configure_logging()
+        logging.getLogger("shop").debug("not_asked_for")
+        logging.getLogger("shop").info("said")
+        assert [line["event"] for line in lines()] == ["said"]
+
+    def test_a_field_does_not_hide_what_the_line_says_itself(self, lines) -> None:
+        # `extra` takes these names: the line would say another time, or key.
+        srv.configure_logging()
+        logging.getLogger("shop").info("said", extra={"event": "e", "level": 3})
+        (line,) = lines()
+        assert (line["event"], line["level"]) == ("said", "info")
+        assert (line["event_"], line["level_"]) == ("e", 3)
+
+    def test_a_field_that_json_has_not_comes_out_as_python_shows_it(
+        self, lines
+    ) -> None:
+        # A line that raises instead is lost, with what it was to tell of.
+        srv.configure_logging()
+        round_ = []
+        round_.append(round_)
+        fields = {
+            "path": {"at": Path("a")},
+            "nan": float("nan"),
+            "pairs": {(1, 2): 3},
+            "round": round_,
+            "text": "a\udcff\n",
+        }
+        logging.getLogger("shop").info("said %s", "it", extra=fields)
+        (line,) = lines()
+        assert line["event"] == "said it"
+        assert {name: line[name] for name in fields} == {
+            "path": {"at": repr(Path("a"))},
+            "nan": "nan",
+            "pairs": "{(1, 2): 3}",
+            "round": "[[...]]",
+            "text": "a\udcff\n",
+        }

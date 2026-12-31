@@ -44,7 +44,7 @@ trailer carries a ``google.rpc.Status`` whose ``ErrorInfo`` has the code as
 its reason and the args as its metadata, and beside it the typed error itself
 (``DiagnosticList``). Its status, its key and every arg's name always arrive: an
 arg too long for the headers it travels in is cut, the longest first, and the
-whole text is in the host's log. Any other exception is a crash, ``sys.exit()``, an
+whole text is in the log. Any other exception is a crash, ``sys.exit()``, an
 interrupt and a cancellation in a handler among them, UNAVAILABLE
 ``ANGZARR_REASON_UNHANDLED_HANDLER_ERROR`` with cause
 ``ANGZARR_REASON_HANDLER_PANICKED``; its text goes to the host's log only.
@@ -82,10 +82,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import grpc
-import structlog
 from grpc_health.v1 import health_pb2, health_pb2_grpc
 from grpc_health.v1.health import aio as health_aio
 
+from . import _log_fields as log_fields
 from . import readiness
 from ._stop_signals import StopSignals
 from .error_codes import codes
@@ -121,6 +121,8 @@ if TYPE_CHECKING:
     from typing import Self
 
     from .router import UpcasterDispatch
+
+_log = logging.getLogger(__name__)
 
 _SERVING = health_pb2.HealthCheckResponse.SERVING
 _NOT_SERVING = health_pb2.HealthCheckResponse.NOT_SERVING
@@ -203,9 +205,8 @@ class _Dispatcher:
     """Runs blocking router dispatch on the host's worker pool and reports
     failures as gRPC statuses."""
 
-    def __init__(self, executor: ThreadPoolExecutor, logger) -> None:
+    def __init__(self, executor: ThreadPoolExecutor) -> None:
         self._executor = executor
-        self._log = logger
         # What the pool runs or is to run, whether or not its caller waits.
         self._running: set[futures.Future] = set()
 
@@ -234,17 +235,17 @@ class _Dispatcher:
         try:
             return fn(request)
         except futures.CancelledError as exc:
-            raise self._crashed(repr(exc)) from None
+            raise self._crashed(exc) from None
         except Exception:
             raise
         except BaseException as exc:  # noqa: BLE001 - a handler's exit is its crash
-            raise self._crashed(repr(exc)) from None
+            raise self._crashed(exc) from None
 
-    def _crashed(self, error: str) -> Exception:
-        """What a crash is answered as; what escaped stays in the host's log."""
+    def _crashed(self, escaped: BaseException) -> Exception:
+        """What a crash is answered as; what escaped stays in the log."""
         from .router.errors import panicked
 
-        self._log.error("dispatch_failed", error=_printable(error))
+        _log.error("dispatch_failed", exc_info=escaped)
         return panicked()
 
     async def gathered(self, context, requests, dispatch: Callable):
@@ -263,15 +264,21 @@ class _Dispatcher:
 
     async def _abort(self, context, exc: Exception) -> None:
         """End the call with ``exc``, made to fit what a status travels in; what
-        is not said there is in the host's log. One that is not coded is a
+        is not said there is in the log. One that is not coded is a
         crash of the transport edge's own, answered as any crash."""
         from ._status_fit import fitted
         from .router import CodedError
 
-        failure = exc if isinstance(exc, CodedError) else self._crashed(str(exc))
+        failure = exc if isinstance(exc, CodedError) else self._crashed(exc)
         status, whole = fitted(failure)
         if not whole:
-            self._log.error("error_shortened", error=_printable(str(failure)))
+            _log.error(
+                "error_shortened",
+                extra={
+                    log_fields.ERROR_TYPE: failure.code,
+                    log_fields.ERROR_MESSAGE: _printable(str(failure)),
+                },
+            )
         details = status.SerializeToString()
         context.set_trailing_metadata(((_STATUS_DETAILS_KEY, details),))
         await context.abort(grpc_status_code(failure.grpc), status.message)
@@ -422,7 +429,6 @@ class ComponentHost:
         *,
         program_version: str = "",
         max_workers: int = 16,
-        logger=None,
     ) -> None:
         if router is None:
             from .router import Router
@@ -434,7 +440,6 @@ class ComponentHost:
         self.router = router
         self.program_version = program_version
         self._max_workers = max_workers
-        self._log = logger if logger is not None else structlog.get_logger(__name__)
         # The one component's kind service, once registered.
         self._kind: str | None = None
         #: What Describe answers: the hosted component's generated
@@ -672,14 +677,20 @@ class ComponentHost:
         with self._ending_in_time(grace) as wait_until_told:
             try:
                 self.start(address)
-                self._log.info(
-                    "server_started", services=self.services, address=self.address
+                _log.info(
+                    "server_started",
+                    extra={
+                        log_fields.SERVICES: self.services,
+                        log_fields.ADDRESS: self.address,
+                    },
                 )
                 wait_until_told()
             finally:
                 self.stop(grace)
                 if self.address:
-                    self._log.info("server_shutdown", services=self.services)
+                    _log.info(
+                        "server_shutdown", extra={log_fields.SERVICES: self.services}
+                    )
 
     def __enter__(self) -> Self:
         return self
@@ -712,7 +723,7 @@ class ComponentHost:
         executor = ThreadPoolExecutor(
             max_workers=self._max_workers, thread_name_prefix="angzarr-dispatch"
         )
-        dispatcher = _Dispatcher(executor, self._log)
+        dispatcher = _Dispatcher(executor)
         self._dispatcher = dispatcher
         server = grpc.aio.server(options=_SERVER_OPTIONS)
         router = self.router

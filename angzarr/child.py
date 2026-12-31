@@ -32,14 +32,16 @@ the same for every language:
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 import sys
 
-import structlog
-
+from . import _log_fields as log_fields
 from .error_codes import codes, keys
 from .host import ComponentHost, ConfigurationError
 from .proto.io.angzarr.transport.embedded.v1 import child_protocol_pb2
+
+_log = logging.getLogger(__name__)
 
 #: The child launch protocol's constants: the spec's, read from the
 #: ``(child_protocol)`` option of the local-process transport's
@@ -93,7 +95,6 @@ def run_child(
     """Serve ``host`` on a Unix socket under the child-process contract
     (the module docstring): serve until stdin closes or SIGTERM / SIGINT,
     then stop within ``grace`` seconds."""
-    log = structlog.get_logger(__name__)
     address = _UNIX + resolve_socket_path(socket_path)
     # Everything written to file descriptor 1 from here on (logs, stray
     # prints) goes to stderr: stdout carries no protocol.
@@ -102,7 +103,7 @@ def run_child(
     with host._ending_in_time(grace, until=_stdin_ends) as wait_until_told:
         try:
             address = host.start(address)
-            log.info("child_started", address=address)
+            _log.info("child_started", extra={log_fields.ADDRESS: address})
             wait_until_told()
         finally:
             host.stop(grace)

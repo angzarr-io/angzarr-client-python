@@ -1,0 +1,100 @@
+"""Each line that the library logs is a stable key and named fields.
+
+Why it exists: an alarm or a search on a log goes by the key and by the fields.
+A value inside the text makes each line another one; a field that a log record
+has itself (``name``, ``args``, ``message``) makes ``logging`` raise where the
+line is written, in the middle of a failure most often.
+"""
+
+from __future__ import annotations
+
+import ast
+import logging
+import re
+from pathlib import Path
+
+import pytest
+
+import angzarr
+from angzarr import _log_fields as log_fields
+
+PACKAGE = Path(angzarr.__file__).parent
+WRITES = {"debug", "info", "warning", "error", "exception", "critical", "log"}
+
+# Each key, and its fields: what who reads the log goes by.
+LINES = {
+    "applier_escaped": set(),
+    "async_loop_left": set(),
+    "child_started": {log_fields.ADDRESS},
+    "dispatch_failed": set(),
+    "error_shortened": {log_fields.ERROR_TYPE, log_fields.ERROR_MESSAGE},
+    "event_without_handler": {log_fields.MESSAGE_TYPE},
+    "handler_escaped": set(),
+    "readiness_probe_failed": {log_fields.PROBE},
+    "readiness_probe_panicked": {log_fields.PROBE},
+    "readiness_probe_timed_out": {log_fields.PROBE},
+    "server_shutdown": {log_fields.SERVICES},
+    "server_started": {log_fields.ADDRESS, log_fields.SERVICES},
+    "validation_rejected": {
+        log_fields.ERROR_TYPE,
+        log_fields.FIELD,
+        log_fields.PREDICATE,
+        log_fields.STATUS_CODE,
+    },
+}
+
+
+def _modules():
+    for path in sorted(PACKAGE.rglob("*.py")):
+        if "proto" not in path.relative_to(PACKAGE).parts:
+            yield path, ast.parse(path.read_text())
+
+
+def _lines() -> list[ast.Call]:
+    return [
+        node
+        for _path, tree in _modules()
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in WRITES
+        and "log" in ast.unparse(node.func.value).lower()
+    ]
+
+
+def _name(key: ast.expr) -> str:
+    assert isinstance(key, ast.Attribute) and ast.unparse(key.value) == "log_fields"
+    return getattr(log_fields, key.attr)
+
+
+def _fields(line: ast.Call) -> list[str]:
+    """Its fields; a name that is not one of ``_log_fields`` fails here."""
+    extra = {word.arg: word.value for word in line.keywords}.get("extra")
+    return [] if extra is None else [_name(key) for key in extra.keys]
+
+
+@pytest.mark.parametrize("line", _lines(), ids=lambda line: ast.unparse(line)[:60])
+def test_a_line_is_a_key_and_fields_that_no_record_has(line):
+    (key,) = map(ast.literal_eval, line.args)
+    assert re.fullmatch("[a-z]+(_[a-z]+)+", key)
+    assert {word.arg for word in line.keywords} <= {"extra", "exc_info"}
+    fields = dict.fromkeys(_fields(line))
+    assert all("." in field for field in fields)
+    # Raises for a name that a record has.
+    logging.getLogger("any").makeRecord("any", 0, "", 0, key, (), None, extra=fields)
+
+
+def test_the_lines_are_these():
+    assert {ast.literal_eval(line.args[0]): {*_fields(line)} for line in _lines()} == (
+        LINES
+    )
+
+
+def test_each_module_logs_under_its_own_name_and_none_configures_or_prints():
+    for path, tree in _modules():
+        calls = [ast.unparse(n) for n in ast.walk(tree) if isinstance(n, ast.Call)]
+        named = [call for call in calls if call.startswith("logging.getLogger")]
+        assert set(named) <= {"logging.getLogger(__name__)"}, path
+        assert not [call for call in calls if call.startswith("print(")], path
+        if path.name != "server.py":
+            assert not [call for call in calls if "basicConfig" in call], path

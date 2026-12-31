@@ -23,6 +23,7 @@ import asyncio
 import logging
 import os
 
+from . import _log_fields as log_fields
 from .proto.io.angzarr.transport.embedded.v1 import child_protocol_pb2
 
 _PROTOCOL = child_protocol_pb2.DESCRIPTOR.GetOptions().Extensions[
@@ -43,7 +44,7 @@ DEFAULT_PROBE_TIMEOUT = 2.0
 ENV_INTERVAL = "ANGZARR_READINESS_PROBE_INTERVAL"
 ENV_TIMEOUT = "ANGZARR_READINESS_PROBE_TIMEOUT"
 
-_LOG = logging.getLogger(__name__)
+_log = logging.getLogger(__name__)
 
 
 def probe_config_from_env() -> tuple[float, float]:
@@ -152,21 +153,24 @@ async def run_supervisor(
                 async with asyncio.timeout(timeout):
                     ok = await probe.check()
             except TimeoutError:
-                _LOG.warning("readiness probe timed out", extra={"probe": probe.name})
+                _log.warning(
+                    "readiness_probe_timed_out", extra={log_fields.PROBE: probe.name}
+                )
                 ok = False
             except Exception as exc:  # noqa: BLE001 — supervisor is hard-isolated
-                # Audit #90: align with Rust `warn!(probe, error=%msg,
-                # "readiness probe panicked")`. WARN level matches Rust;
-                # `_LOG.exception` would have logged at ERROR with a
-                # full traceback, asymmetric on alert thresholds.
-                _LOG.warning(
-                    "readiness probe panicked",
-                    extra={"probe": probe.name, "error": str(exc)},
+                # A warning, as in Rust, and no error: the host serves on, not
+                # ready.
+                _log.warning(
+                    "readiness_probe_panicked",
+                    extra={log_fields.PROBE: probe.name},
+                    exc_info=exc,
                 )
                 ok = False
             else:
                 if not ok:
-                    _LOG.warning("readiness probe failed", extra={"probe": probe.name})
+                    _log.warning(
+                        "readiness_probe_failed", extra={log_fields.PROBE: probe.name}
+                    )
             if not ok:
                 all_ok = False
         status = SERVING if all_ok else NOT_SERVING

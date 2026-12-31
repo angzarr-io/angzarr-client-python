@@ -12,6 +12,7 @@ from typing import NamedTuple
 
 import pytest
 
+from angzarr import _log_fields as log_fields
 from angzarr.diagnostic import render
 from angzarr.error_codes import codes, keys
 from angzarr.router import Bug, GrpcCode
@@ -214,10 +215,11 @@ class TestStructuredLogging:
         records = [r for r in caplog.records if r.name == "angzarr.validation"]
         assert len(records) == 1
         rec = records[0]
-        assert rec.field == "amount"
-        assert rec.predicate == "positive"
-        assert rec.status_code == "INVALID_ARGUMENT"
-        assert codes.VALUE_NOT_POSITIVE in rec.getMessage()
+        assert vars(rec)[log_fields.FIELD] == "amount"
+        assert vars(rec)[log_fields.PREDICATE] == "positive"
+        assert vars(rec)[log_fields.STATUS_CODE] == "INVALID_ARGUMENT"
+        assert rec.getMessage() == "validation_rejected"
+        assert vars(rec)[log_fields.ERROR_TYPE] == codes.VALUE_NOT_POSITIVE
 
     def test_require_non_negative_logs_structured_fields(self, caplog):
         with (
@@ -228,9 +230,9 @@ class TestStructuredLogging:
 
         records = [r for r in caplog.records if r.name == "angzarr.validation"]
         assert len(records) == 1
-        assert records[0].field == "balance"
-        assert records[0].predicate == "non_negative"
-        assert records[0].status_code == "INVALID_ARGUMENT"
+        assert vars(records[0])[log_fields.FIELD] == "balance"
+        assert vars(records[0])[log_fields.PREDICATE] == "non_negative"
+        assert vars(records[0])[log_fields.STATUS_CODE] == "INVALID_ARGUMENT"
 
     def test_require_not_empty_logs_structured_fields(self, caplog):
         with (
@@ -241,9 +243,9 @@ class TestStructuredLogging:
 
         records = [r for r in caplog.records if r.name == "angzarr.validation"]
         assert len(records) == 1
-        assert records[0].field == "items"
-        assert records[0].predicate == "not_empty"
-        assert records[0].status_code == "INVALID_ARGUMENT"
+        assert vars(records[0])[log_fields.FIELD] == "items"
+        assert vars(records[0])[log_fields.PREDICATE] == "not_empty"
+        assert vars(records[0])[log_fields.STATUS_CODE] == "INVALID_ARGUMENT"
 
     def test_require_exists_logs_not_found(self, caplog):
         with (
@@ -254,8 +256,8 @@ class TestStructuredLogging:
 
         records = [r for r in caplog.records if r.name == "angzarr.validation"]
         assert len(records) == 1
-        assert records[0].status_code == "NOT_FOUND"
-        assert records[0].predicate == "exists"
+        assert vars(records[0])[log_fields.STATUS_CODE] == "NOT_FOUND"
+        assert vars(records[0])[log_fields.PREDICATE] == "exists"
 
     def test_passing_validation_emits_no_log(self, caplog):
         with caplog.at_level(logging.INFO, logger="angzarr.validation"):
@@ -394,7 +396,8 @@ class TestRejectionContract:
         assert len(records) == 1
         rec = records[0]
         assert rec.levelno == logging.INFO
-        assert rec.getMessage() == f"validation rejection: {rejection.code}"
-        assert rec.field == rejection.log_field
-        assert rec.predicate == rejection.log_predicate
-        assert rec.status_code == rejection.status_code
+        assert rec.getMessage() == "validation_rejected"
+        assert vars(rec)[log_fields.ERROR_TYPE] == rejection.code
+        assert vars(rec)[log_fields.FIELD] == rejection.log_field
+        assert vars(rec)[log_fields.PREDICATE] == rejection.log_predicate
+        assert vars(rec)[log_fields.STATUS_CODE] == rejection.status_code

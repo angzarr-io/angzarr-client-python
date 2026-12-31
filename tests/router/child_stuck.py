@@ -25,9 +25,7 @@ import sys
 import threading
 from pathlib import Path
 
-import structlog
-
-from angzarr import ComponentHost
+from angzarr import ComponentHost, configure_logging
 from angzarr.child import SOCKET_ENV, run_child
 from angzarr.router import ProjectorDispatch
 
@@ -55,12 +53,13 @@ def fill_pipes() -> None:
     fill(2)
 
 
-def hold_the_thread(_logger, _method, event):
-    """Wait for a lock of the C library's that this thread holds."""
-    lock = ctypes.create_string_buffer(64)
-    ctypes.CDLL(None).pthread_mutex_lock(lock)
-    ctypes.CDLL(None).pthread_mutex_lock(lock)
-    return event
+class HoldsTheThread(logging.Handler):
+    """Waits for a lock of the C library's that this thread holds."""
+
+    def emit(self, _record):
+        lock = ctypes.create_string_buffer(64)
+        ctypes.CDLL(None).pthread_mutex_lock(lock)
+        ctypes.CDLL(None).pthread_mutex_lock(lock)
 
 
 def fork() -> None:
@@ -101,9 +100,10 @@ def main() -> None:
     host = ComponentHost(program_version=TEST_PROGRAM_VERSION)
     host.add_projector(*described(stuck(Path(entered), held)))
     if held == "early":
+        configure_logging()
         fill_pipes()
     if held == "main":
-        structlog.configure(processors=[hold_the_thread])
+        logging.basicConfig(level=logging.INFO, handlers=[HoldsTheThread()])
     if how == "child":
         run_child(host, grace=float(grace))
     else:

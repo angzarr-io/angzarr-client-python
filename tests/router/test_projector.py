@@ -83,6 +83,15 @@ def test_the_finisher_is_handed_a_book_of_the_one_event():
     assert books[0].cover == fx.cover_of("counter", "counter-1")
 
 
+def test_an_event_that_no_fold_takes_is_told_of_by_its_type(caplog):
+    # It is answered as handled: the log alone says that nothing was done.
+    _one(ProjectorDispatch("p", lambda: None))
+    line = caplog.records[0]
+    assert (line.name, line.levelname) == ("angzarr.router.projector", "WARNING")
+    assert line.getMessage() == "event_without_handler"
+    assert vars(line)["angzarr.message.type"] == "test.counter.Increased"
+
+
 def test_a_failure_that_may_pass_is_answered_as_it_is():
     # Under FOLD_FAILED, which is INTERNAL, the event would be given up.
     err = _failed(_raising(RetryableBug("DB_AWAY", GrpcCode.UNAVAILABLE)))

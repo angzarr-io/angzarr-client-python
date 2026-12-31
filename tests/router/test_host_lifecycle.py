@@ -2,7 +2,7 @@
 
 Why it exists: the host owns threads, a server and readiness. Its worker
 pool must bound dispatch, stop must drain within the grace, every failure
-must travel coded and be logged through the host's logger, and run() must
+must travel coded and be logged under the host's module name, and run() must
 restore the signal handlers it installs.
 
 A scripted router double stands in for the router where a test needs to
@@ -14,6 +14,7 @@ duck-typed ``register_*`` / ``dispatch_*`` surface.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import re
 import signal
@@ -25,10 +26,10 @@ from types import SimpleNamespace
 
 import grpc
 import pytest
-import structlog
 from grpc_health.v1 import health_pb2
 
 from angzarr import ComponentHost, ConfigurationError
+from angzarr import _log_fields as log_fields
 from angzarr.host import (
     COMMAND_HANDLER_SERVICE,
     COMPONENT_SERVICE,
@@ -128,15 +129,28 @@ class _Gate:
         return _RESPONSES[kind]()
 
 
-class _RecordingLogger:
-    def __init__(self) -> None:
-        self.records: list[tuple[str, str, dict]] = []
+_RECORDS_OWN = {*vars(logging.makeLogRecord({})), "message", "asctime", "taskName"}
 
-    def info(self, event, **kw):
-        self.records.append(("info", event, kw))
 
-    def error(self, event, **kw):
-        self.records.append(("error", event, kw))
+@pytest.fixture
+def logged(caplog):
+    """The lines that the host logged so far: level, key, fields, and what
+    escaped, as Python shows it."""
+    caplog.set_level(logging.INFO, "angzarr.host")
+
+    def lines() -> list[tuple]:
+        return [
+            (
+                record.levelname,
+                record.getMessage(),
+                {k: v for k, v in vars(record).items() if k not in _RECORDS_OWN},
+                repr(record.exc_info[1]) if record.exc_info else None,
+            )
+            for record in caplog.records
+            if record.name == "angzarr.host"
+        ]
+
+    return lines
 
 
 def _within(fn, timeout: float = 10.0):
@@ -385,17 +399,16 @@ def test_stop_grace_defaults_to_five_seconds(hosts):
 # --- dispatch failures and the logger ---------------------------------------
 
 
-def test_a_dispatch_failure_is_logged_through_the_hosts_logger(hosts):
-    logger = _RecordingLogger()
+def test_a_dispatch_failure_is_logged_with_what_escaped(hosts, logged):
 
     def answer(kind, *args):
         raise RuntimeError("boom")
 
-    host, _router = _aggregate_host(answer, logger=logger)
+    host, _router = _aggregate_host(answer)
     channel = hosts(host)
     with pytest.raises(grpc.RpcError):
         fx.send(channel, _command())
-    assert logger.records == [("error", "dispatch_failed", {"error": "boom"})]
+    assert logged() == [("ERROR", "dispatch_failed", {}, "RuntimeError('boom')")]
 
 
 @pytest.mark.parametrize(
@@ -409,7 +422,7 @@ def test_a_dispatch_failure_is_logged_through_the_hosts_logger(hosts):
     ids=["9000", "1000000", "euro", "surrogate"],
 )
 def test_an_error_whose_text_cannot_travel_arrives_under_its_status_and_key(
-    hosts, text, arrives
+    hosts, logged, text, arrives
 ):
     # Sent as it is, gRPC answers RESOURCE_EXHAUSTED or UNKNOWN in its place:
     # another class to the caller, and no key. The whole text is in the log.
@@ -418,8 +431,7 @@ def test_an_error_whose_text_cannot_travel_arrives_under_its_status_and_key(
     def answer(kind, *args):
         raise failed
 
-    logger = _RecordingLogger()
-    host, _router = _aggregate_host(answer, logger=logger)
+    host, _router = _aggregate_host(answer)
     channel = hosts(host)
     with pytest.raises(grpc.RpcError) as err:
         fx.send(channel, _command())
@@ -427,24 +439,29 @@ def test_an_error_whose_text_cannot_travel_arrives_under_its_status_and_key(
     info = _error_info(err.value)
     assert info.reason == "LEDGER_FAILED"
     assert info.metadata["text"].endswith(arrives)
-    ((level, event, logged),) = logger.records
-    assert (level, event) == ("error", "error_shortened")
     whole = str(failed).encode(errors="backslashreplace").decode()
-    assert logged == {"error": whole}
+    assert logged() == [
+        (
+            "ERROR",
+            "error_shortened",
+            {log_fields.ERROR_TYPE: "LEDGER_FAILED", log_fields.ERROR_MESSAGE: whole},
+            None,
+        )
+    ]
 
 
-def test_a_crash_whose_text_is_no_utf8_is_logged_and_answered(hosts):
+def test_a_crash_whose_text_is_no_utf8_is_logged_and_answered(hosts, logged):
     # A stream that takes UTF-8 alone would fail on it, and the call with it.
     def answer(kind, *args):
         raise RuntimeError("a\udcff")
 
-    logger = _RecordingLogger()
-    host, _router = _aggregate_host(answer, logger=logger)
+    host, _router = _aggregate_host(answer)
     channel = hosts(host)
     with pytest.raises(grpc.RpcError) as err:
         fx.send(channel, _command())
     assert err.value.code() == grpc.StatusCode.UNAVAILABLE
-    assert logger.records == [("error", "dispatch_failed", {"error": "a\\udcff"})]
+    escaped = repr(RuntimeError("a\udcff"))
+    assert logged() == [("ERROR", "dispatch_failed", {}, escaped)]
 
 
 def _cancelled_coroutine():
@@ -476,11 +493,10 @@ def _raising(exc: BaseException):
     ids=["exit", "interrupt", "cancelled", "future-cancelled", "coroutine"],
 )
 def test_a_handler_that_ends_its_thread_is_a_crash_and_the_host_serves_on(
-    hosts, handler
+    hosts, logged, handler
 ):
     # None of these is an Exception to the event loop: unanswered, the caller
     # waits for its deadline, and an exit takes the server's own thread along.
-    logger = _RecordingLogger()
     behaviours = [handler]
 
     def answer(kind, *args):
@@ -488,7 +504,7 @@ def test_a_handler_that_ends_its_thread_is_a_crash_and_the_host_serves_on(
             behaviours.pop()()
         return _RESPONSES[kind]()
 
-    host, _router = _aggregate_host(answer, logger=logger)
+    host, _router = _aggregate_host(answer)
     channel = hosts(host)
     with pytest.raises(grpc.RpcError) as err:
         fx.send(channel, _command())
@@ -498,18 +514,19 @@ def test_a_handler_that_ends_its_thread_is_a_crash_and_the_host_serves_on(
         "ANGZARR_REASON_UNHANDLED_HANDLER_ERROR",
         {"cause": "ANGZARR_REASON_HANDLER_PANICKED"},
     )
-    assert [record[:2] for record in logger.records] == [("error", "dispatch_failed")]
+    assert [line[:2] for line in logged()] == [("ERROR", "dispatch_failed")]
     assert fx.send(channel, _command()) == command_handler_pb2.HandleResponse()
     assert host.health_status(READINESS_SERVICE) == _SERVING
 
 
-def test_a_call_its_caller_cancels_is_no_failure_of_the_handler(monkeypatch, hosts):
+def test_a_call_its_caller_cancels_is_no_failure_of_the_handler(
+    monkeypatch, hosts, logged
+):
     # The loop's own cancellation: answered as a crash, every caller that gave
     # up would read in the log as a broken handler.
     cancelled = _seen_cancelled(monkeypatch)
-    logger = _RecordingLogger()
     gate = _Gate()
-    host, _router = _aggregate_host(gate, logger=logger)
+    host, _router = _aggregate_host(gate)
     channel = hosts(host)
     future = _in_flight(channel, _command())
     assert gate.entered.wait(5)
@@ -517,43 +534,7 @@ def test_a_call_its_caller_cancels_is_no_failure_of_the_handler(monkeypatch, hos
     assert cancelled.wait(5)
     gate.release.set()
     assert fx.send(channel, _command()) == command_handler_pb2.HandleResponse()
-    assert logger.records == []
-
-
-@pytest.fixture
-def structlog_config():
-    saved = structlog.get_config()
-    yield
-    structlog.configure(**saved)
-
-
-def test_the_default_logger_is_the_host_modules_structlog_logger(
-    hosts, structlog_config
-):
-    names: list[tuple] = []
-    events: list[dict] = []
-
-    def factory(*args):
-        names.append(args)
-        return structlog.ReturnLogger()
-
-    def capture(logger, method, event_dict):
-        events.append(dict(event_dict))
-        return event_dict
-
-    structlog.configure(
-        processors=[capture], logger_factory=factory, cache_logger_on_first_use=False
-    )
-
-    def answer(kind, *args):
-        raise RuntimeError("boom")
-
-    host, _router = _aggregate_host(answer)
-    channel = hosts(host)
-    with pytest.raises(grpc.RpcError):
-        fx.send(channel, _command())
-    assert names == [("angzarr.host",)]
-    assert events == [{"event": "dispatch_failed", "error": "boom"}]
+    assert logged() == []
 
 
 # --- every servicer reports a coded failure ---------------------------------
@@ -774,10 +755,9 @@ def _run_in_main_thread(host: ComponentHost, script, **run_kwargs) -> None:
         raise failures[0]
 
 
-def test_run_logs_start_and_shutdown_and_restores_signal_handlers(exits):
-    logger = _RecordingLogger()
+def test_run_logs_start_and_shutdown_and_restores_signal_handlers(exits, logged):
     gate = _Gate()
-    host, _router = _aggregate_host(gate, logger=logger)
+    host, _router = _aggregate_host(gate)
     previous = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT)}
     outcome: dict = {}
 
@@ -795,21 +775,23 @@ def test_run_logs_start_and_shutdown_and_restores_signal_handlers(exits):
     assert outcome["code"] == grpc.StatusCode.UNAVAILABLE
     # Its handler still runs, and Python's own exit would wait for it.
     assert exits == [0]
-    address = logger.records[0][2]["address"]
+    address = logged()[0][2][log_fields.ADDRESS]
     assert address.startswith("127.0.0.1:")
-    assert logger.records == [
+    assert logged() == [
         (
-            "info",
+            "INFO",
             "server_started",
             {
-                "services": [COMPONENT_SERVICE, COMMAND_HANDLER_SERVICE],
-                "address": address,
+                log_fields.SERVICES: [COMPONENT_SERVICE, COMMAND_HANDLER_SERVICE],
+                log_fields.ADDRESS: address,
             },
+            None,
         ),
         (
-            "info",
+            "INFO",
             "server_shutdown",
-            {"services": [COMPONENT_SERVICE, COMMAND_HANDLER_SERVICE]},
+            {log_fields.SERVICES: [COMPONENT_SERVICE, COMMAND_HANDLER_SERVICE]},
+            None,
         ),
     ]
     assert {s: signal.getsignal(s) for s in previous} == previous
@@ -877,12 +859,11 @@ def test_run_honours_a_signal_that_arrives_while_the_host_is_starting(exits):
     assert exits == []
 
 
-def test_run_with_a_failing_start_raises_and_restores_the_signal_handlers():
+def test_run_with_a_failing_start_raises_and_restores_the_signal_handlers(logged):
     previous = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGINT)}
-    logger = _RecordingLogger()
-    host = ComponentHost(program_version=TEST_PROGRAM_VERSION, logger=logger)
+    host = ComponentHost(program_version=TEST_PROGRAM_VERSION)
     with pytest.raises(ConfigurationError):
         host.run("127.0.0.1:0")
     assert {sig: signal.getsignal(sig) for sig in previous} == previous
     assert host.wait(timeout=0)
-    assert logger.records == []
+    assert logged() == []
