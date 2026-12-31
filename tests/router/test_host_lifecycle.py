@@ -28,7 +28,7 @@ import pytest
 import structlog
 from grpc_health.v1 import health_pb2
 
-from angzarr import ComponentHost, ConfigurationError
+from angzarr import ComponentHost, ConfigurationError, _later
 from angzarr.host import (
     COMMAND_HANDLER_SERVICE,
     COMPONENT_SERVICE,
@@ -130,13 +130,19 @@ class _Gate:
 
 class _RecordingLogger:
     def __init__(self) -> None:
-        self.records: list[tuple[str, str, dict]] = []
+        self._records: list[tuple[str, str, dict]] = []
+
+    @property
+    def records(self) -> list[tuple[str, str, dict]]:
+        """What was logged so far: a thread of its own writes it."""
+        assert _later.written(5)
+        return self._records
 
     def info(self, event, **kw):
-        self.records.append(("info", event, kw))
+        self._records.append(("info", event, kw))
 
     def error(self, event, **kw):
-        self.records.append(("error", event, kw))
+        self._records.append(("error", event, kw))
 
 
 def _within(fn, timeout: float = 10.0):
@@ -552,6 +558,7 @@ def test_the_default_logger_is_the_host_modules_structlog_logger(
     channel = hosts(host)
     with pytest.raises(grpc.RpcError):
         fx.send(channel, _command())
+    assert _later.written(5)
     assert names == [("angzarr.host",)]
     assert events == [{"event": "dispatch_failed", "error": "boom"}]
 

@@ -12,6 +12,7 @@ import asyncio
 
 from grpc_health.v1 import health_pb2
 
+from angzarr import _later
 from angzarr.readiness import (
     DEFAULT_PROBE_INTERVAL,
     DEFAULT_PROBE_TIMEOUT,
@@ -265,6 +266,7 @@ class TestRunSupervisor:
                 await task
             except asyncio.CancelledError:
                 pass
+        assert _later.written(5)
 
         # Probe was called multiple times — the supervisor stayed alive.
         assert raiser.calls >= 2
@@ -304,6 +306,7 @@ class TestRunSupervisor:
                 await task
             except asyncio.CancelledError:
                 pass
+        assert _later.written(5)
 
         assert any(
             "timed out" in r.getMessage() for r in caplog.records
@@ -333,6 +336,7 @@ class TestRunSupervisor:
                 await task
             except asyncio.CancelledError:
                 pass
+        assert _later.written(5)
 
         # Probe-returned-False path produces "readiness probe failed", NOT
         # "timed out" / "raised".

@@ -132,6 +132,7 @@ markers = [
 [tool.mutmut]
 source_paths = [
     "angzarr/_ids.py",
+    "angzarr/_later.py",
     "angzarr/_metadata.py",
     "angzarr/_times.py",
     "angzarr/builder.py",

@@ -1,12 +1,15 @@
-"""A process for tests/router/test_child.py whose handler never returns: it
-says that it was entered (a line at the path given), and waits for good. What
-it has printed and logged by then is still in buffers.
+"""A process for tests/router/test_child.py whose handler never returns, or
+whose output nobody reads. Its handler says that it was entered (a file at the
+path given), and waits for good. What it has printed and logged by then is still
+in buffers.
 
-Run as ``python -m tests.router.child_stuck <how> <entered> <grace> [full]`` from
-the repository root, ``<how>`` ``child`` (:func:`angzarr.child.run_child`)
+Run as ``python -m tests.router.child_stuck <how> <entered> <grace> [<pipes>]``
+from the repository root, ``<how>`` ``child`` (:func:`angzarr.child.run_child`)
 or ``run`` (:meth:`ComponentHost.run <angzarr.ComponentHost.run>`). With
-``full`` the handler first fills the pipes that its output goes to, which nobody
-reads: whoever writes there next is held.
+``<pipes>`` the pipes that its output goes to, which nobody reads, are filled:
+whoever writes there next is held. ``full``: by the handler, before it waits;
+``crash``: by the handler, which then crashes, and does not wait; ``early``:
+before the host starts.
 """
 
 from __future__ import annotations
@@ -41,11 +44,17 @@ def fill(fd: int) -> None:
         os.set_blocking(fd, True)
 
 
-def stuck(entered: Path, full: bool) -> ProjectorDispatch:
+def fill_pipes() -> None:
+    fill(1)
+    fill(2)
+
+
+def stuck(entered: Path, pipes: str) -> ProjectorDispatch:
     def fold(_view, _event, _ctx):
-        if full:
-            fill(1)
-            fill(2)
+        if pipes:
+            fill_pipes()
+        if pipes == "crash":
+            raise KeyError("crashed")
         print("printed by the handler")
         logging.getLogger("stuck").warning("logged by the handler")
         entered.touch()
@@ -55,7 +64,7 @@ def stuck(entered: Path, full: bool) -> ProjectorDispatch:
 
 
 def main() -> None:
-    how, entered, grace, *full = sys.argv[1:]
+    how, entered, grace, *pipes = sys.argv[1:]
     # As an application that batches its log: nothing is written before the
     # buffer is flushed.
     target = logging.StreamHandler()
@@ -63,7 +72,9 @@ def main() -> None:
         logging.handlers.MemoryHandler(100, target=target)
     )
     host = ComponentHost(program_version=TEST_PROGRAM_VERSION)
-    host.add_projector(*described(stuck(Path(entered), bool(full))))
+    host.add_projector(*described(stuck(Path(entered), "".join(pipes))))
+    if pipes == ["early"]:
+        fill_pipes()
     if how == "child":
         run_child(host, grace=float(grace))
     else:

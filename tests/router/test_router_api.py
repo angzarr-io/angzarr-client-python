@@ -18,6 +18,7 @@ from google.protobuf import any_pb2
 from google.protobuf.message import DecodeError
 from google.rpc import error_details_pb2
 
+from angzarr import _later
 from angzarr.proto.io.angzarr.v1 import reason_args, types_pb2
 from angzarr.router import (
     AggregateDispatch,
@@ -275,6 +276,7 @@ def test_what_escapes_is_logged_never_answered(caplog, escaped, status, extras):
             fx.dispatch, _aggregate(_raising(escaped)), fx.increase_command(1)
         )
     assert (err.code, err.grpc, err.extras) == (_UNHANDLED, status, extras)
+    assert _later.written(5)
     [record] = caplog.records
     assert (record.msg, record.exc_info[1]) == ("handler_escaped", escaped)
     assert "socket gone" not in str(err)

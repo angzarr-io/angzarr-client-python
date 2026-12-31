@@ -292,7 +292,8 @@ runs its scenarios, `parity/client/child.feature`, against `run_child`.
 - Stdout carries no protocol: logs and stray prints go to stderr.
 - The child serves until stdin reaches end of file or it gets SIGTERM or
   SIGINT, then stops gracefully and removes the socket. A handler that
-  outlives the grace ends with the process, whose status is 0: `run_child`
+  outlives the grace, or a log that nobody reads, ends with the process, whose
+  status is 0: `run_child`
   (and `ComponentHost.run`) then writes out logs and prints and does not
   return, so nothing after it runs, `atexit` functions included.
 

@@ -27,6 +27,7 @@ import logging
 from google.protobuf import any_pb2
 from google.rpc import error_details_pb2, status_pb2
 
+from .. import _later
 from ..diagnostic import display
 from ..proto.io.angzarr.v1 import reason_args, types_pb2
 from ..proto.io.angzarr.v1.reasons_pb2 import AngzarrReason
@@ -308,7 +309,7 @@ def escaped(exc: BaseException, kind: str = "event") -> CodedError:
         return of_kind(exc, kind)
     if isinstance(exc, Refused):
         return exc.as_bug()
-    _log.error("handler_escaped", exc_info=exc)
+    _later.log(_log, logging.ERROR, "handler_escaped", exc_info=exc)
     if isinstance(exc, UnclassifiedError):
         return CodedError(UNHANDLED_HANDLER_ERROR)
     return panicked()
@@ -327,7 +328,7 @@ def as_cause(exc: BaseException) -> dict[str, str]:
         return flatten(reason_args.CAUSE, coded.code, coded.extras)
     if isinstance(exc, Refused):
         return {reason_args.CAUSE: exc.key}
-    _log.error("applier_escaped", exc_info=exc)
+    _later.log(_log, logging.ERROR, "applier_escaped", exc_info=exc)
     if isinstance(exc, UnclassifiedError):
         return {}
     raise panicked() from None

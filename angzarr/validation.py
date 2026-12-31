@@ -25,6 +25,7 @@ from collections.abc import Sequence
 from decimal import Decimal
 from typing import Any
 
+from . import _later
 from .error_codes import codes, keys
 from .router.errors import Bug, GrpcCode
 
@@ -48,9 +49,10 @@ def _reject(
     structured handlers can index them; the formatted message stays
     human-readable for plain-text logs.
     """
-    _LOG.info(
-        "validation rejection: %s",
-        code,
+    _later.log(
+        _LOG,
+        logging.INFO,
+        f"validation rejection: {code}",
         extra={
             "field": field,
             "predicate": predicate,

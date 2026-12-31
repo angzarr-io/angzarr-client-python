@@ -38,6 +38,7 @@ import threading
 
 import structlog
 
+from ._later import later
 from .error_codes import codes, keys
 from .host import ComponentHost, ConfigurationError
 from .proto.io.angzarr.transport.embedded.v1 import child_protocol_pb2
@@ -117,7 +118,7 @@ def run_child(
     ).start()
     try:
         address = host.start(address)
-        log.info("child_started", address=address)
+        later(log.info, "child_started", address=address)
         # Python runs signal handlers on the main thread between bytecodes;
         # timed waits return to the interpreter so a signal is seen promptly.
         while not stopping.wait(0.2):

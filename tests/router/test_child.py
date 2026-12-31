@@ -183,6 +183,28 @@ def test_output_that_nobody_reads_does_not_keep_the_process(tmp_path, runs):
     assert not os.path.exists(c.path)
 
 
+@pytest.mark.parametrize("pipes", ["early", "crash"])
+@pytest.mark.parametrize("runs", ["child", "run"])
+def test_what_the_library_logs_to_a_full_pipe_holds_nothing(tmp_path, runs, pipes):
+    # No handler is at work: only what the library itself writes, that it
+    # started, that a handler crashed, that it stops, can hold a call or the end.
+    argv = (runs, str(tmp_path / "entered"), "10", pipes)
+    c = Child(str(tmp_path / "full.sock"), *argv, module="child_stuck")
+    try:
+        if pipes == "crash":
+            with grpc.insecure_channel(c.address) as channel:
+                parts = fx.delivery("counter", 1)
+                with pytest.raises(grpc.RpcError) as failed:
+                    fx.send(channel, parts, timeout=8)
+                assert failed.value.code() == grpc.StatusCode.UNAVAILABLE
+        c.proc.send_signal(signal.SIGTERM)
+        # Before the grace has run out, which is for handlers at work.
+        assert c.proc.wait(timeout=8) == 0
+    finally:
+        c.kill()
+    assert not os.path.exists(c.path)
+
+
 def test_a_relative_socket_path_is_bound_against_the_childs_directory():
     c = Child("child-relative.sock")
     try:

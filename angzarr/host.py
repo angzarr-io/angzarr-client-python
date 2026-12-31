@@ -88,6 +88,7 @@ from grpc_health.v1 import health_pb2, health_pb2_grpc
 from grpc_health.v1.health import aio as health_aio
 
 from . import readiness
+from ._later import later, written
 from .error_codes import codes
 from .errors import ClientError
 
@@ -130,8 +131,9 @@ _STATUS_BY_CODE = {status.value[0]: status for status in grpc.StatusCode}
 # How often a coordinator may ping this server, in milliseconds.
 _PERMITTED_PING_MS = 30_000
 
-# How long a process that ends without its handlers may write out what is
-# logged and printed, in seconds.
+# How long the end of a process waits for the library's own lines to be written,
+# and one that ends without its handlers for what else is logged and printed, in
+# seconds.
 _WRITE_OUT = 1.0
 
 _SERVER_OPTIONS = (
@@ -233,7 +235,7 @@ class _Dispatcher:
         """What a crash is answered as; what escaped stays in the host's log."""
         from .router.errors import panicked
 
-        self._log.error("dispatch_failed", error=_printable(error))
+        later(self._log.error, "dispatch_failed", error=_printable(error))
         return panicked()
 
     async def gathered(self, context, requests, dispatch: Callable):
@@ -260,7 +262,7 @@ class _Dispatcher:
         failure = exc if isinstance(exc, CodedError) else self._crashed(str(exc))
         status, whole = fitted(failure)
         if not whole:
-            self._log.error("error_shortened", error=_printable(str(failure)))
+            later(self._log.error, "error_shortened", error=_printable(str(failure)))
         details = status.SerializeToString()
         context.set_trailing_metadata(((_STATUS_DETAILS_KEY, details),))
         await context.abort(grpc_status_code(failure.grpc), status.message)
@@ -605,17 +607,18 @@ class ComponentHost:
                 self.router.close()
             self._stopped.set()
 
-    def _leave(self, last: Callable[[], None] = lambda: None) -> None:
+    def _leave(self) -> None:
         """End the process with status 0 if a handler outlived the grace of
-        :meth:`stop`; nothing otherwise. Python's own exit would wait for the
-        handler's thread. ``last`` is called and what is logged and printed is
-        written out first, for at most a second: output that nobody reads, or
-        a lock on it that the handler holds, does not keep the process."""
-        if not self._outlived:
+        :meth:`stop`, or the library's own lines are not written within a second,
+        since nobody reads them; nothing otherwise. Python's own exit would wait
+        for the handler's thread, and for that output. What is logged and printed
+        is written out first, for at most a second more: what holds it does not
+        keep the process."""
+        if written(_WRITE_OUT) and not self._outlived:
             return
 
         def write_out() -> None:
-            for step in (last, logging.shutdown, sys.stdout.flush, sys.stderr.flush):
+            for step in (logging.shutdown, sys.stdout.flush, sys.stderr.flush):
                 with contextlib.suppress(Exception):
                     step()
 
@@ -633,7 +636,7 @@ class ComponentHost:
         installed before the server starts, so a signal during startup stops
         the host gracefully; the previous handlers are restored on return. It
         does not return, but ends the process with status 0, when a handler
-        outlived ``grace``: what is logged and printed is written out first, and
+        outlived ``grace`` or nobody reads what it logs: what is logged and printed is written out first, and
         nothing after this call is run, ``atexit`` functions included."""
         stopping = threading.Event()
 
@@ -646,8 +649,11 @@ class ComponentHost:
         }
         try:
             self.start(address)
-            self._log.info(
-                "server_started", services=self.services, address=self.address
+            later(
+                self._log.info,
+                "server_started",
+                services=self.services,
+                address=self.address,
             )
             # Python runs signal handlers on the main thread, but the kernel
             # may deliver the signal to another thread; a timed wait returns
@@ -659,12 +665,9 @@ class ComponentHost:
                 signal.signal(sig, handler)
             started = bool(self.address)
             self.stop(grace)
-            if started and not self._outlived:
-                self._say_shutdown()
-        self._leave(self._say_shutdown)
-
-    def _say_shutdown(self) -> None:
-        self._log.info("server_shutdown", services=self.services)
+            if started:
+                later(self._log.info, "server_shutdown", services=self.services)
+        self._leave()
 
     def __enter__(self) -> Self:
         return self
