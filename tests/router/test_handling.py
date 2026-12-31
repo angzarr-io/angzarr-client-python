@@ -18,8 +18,8 @@ import pytest
 from google.protobuf import timestamp_pb2
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from angzarr_client import describe
-from angzarr_client.router import (
+from angzarr import describe
+from angzarr.router import (
     AggregateDispatch,
     CodedError,
     GrpcCode,

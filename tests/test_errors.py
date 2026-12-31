@@ -4,7 +4,7 @@ import grpc
 from google.protobuf import any_pb2
 from google.rpc import error_details_pb2, status_pb2
 
-from angzarr_client.errors import (
+from angzarr.errors import (
     ClientError,
     ConnectionError,
     GRPCError,
@@ -82,7 +82,7 @@ class TestTransportError:
         assert isinstance(TransportError(OSError("test")), ClientError)
 
     def test_uses_inventory_constants(self) -> None:
-        from angzarr_client.error_codes import codes
+        from angzarr.error_codes import codes
 
         assert TransportError(OSError("x")).code == codes.TRANSPORT_ERROR
 
@@ -142,7 +142,7 @@ class TestGRPCError:
     def test_code_property(self) -> None:
         """Audit #59: ``.grpc_code`` is the upstream gRPC StatusCode.
         ``.code`` is now the SCREAMING_SNAKE structural identifier."""
-        from angzarr_client.error_codes import codes
+        from angzarr.error_codes import codes
 
         rpc_error = self._mock_rpc_error(grpc.StatusCode.NOT_FOUND, "not found")
         err = GRPCError(rpc_error)
@@ -299,7 +299,7 @@ class TestGRPCErrorExtraBranches:
         assert err.code == "FIRST"
 
     def test_a_status_with_no_error_info_is_grpc_error(self) -> None:
-        from angzarr_client.error_codes import codes
+        from angzarr.error_codes import codes
 
         status = status_pb2.Status(code=13, message="SOME_KEY")
         trailer = (("other", b"x"), *_status_trailer(status))
@@ -332,7 +332,7 @@ class TestGRPCErrorExtraBranches:
 class TestCommandRejectedErrorPredicates:
     def test_precondition_failed_constructor(self) -> None:
         """Audit #59: factories take ``(code, details)``, never text."""
-        from angzarr_client.errors import CommandRejectedError
+        from angzarr.errors import CommandRejectedError
 
         err = CommandRejectedError.precondition_failed("BAD_STATE")
         assert err.code == "BAD_STATE"
@@ -343,7 +343,7 @@ class TestCommandRejectedErrorPredicates:
         assert err.is_not_found() is False
 
     def test_invalid_argument_constructor(self) -> None:
-        from angzarr_client.errors import CommandRejectedError
+        from angzarr.errors import CommandRejectedError
 
         err = CommandRejectedError.invalid_argument("BAD_INPUT")
         assert err.code == "BAD_INPUT"
@@ -352,7 +352,7 @@ class TestCommandRejectedErrorPredicates:
         assert err.is_precondition_failed() is False
 
     def test_not_found_constructor(self) -> None:
-        from angzarr_client.errors import CommandRejectedError
+        from angzarr.errors import CommandRejectedError
 
         err = CommandRejectedError.not_found("NO_SUCH_AGGREGATE")
         assert err.code == "NO_SUCH_AGGREGATE"
@@ -365,7 +365,7 @@ class TestCommandRejectedErrorPredicates:
         """CommandRejectedError IS-A ClientError so callers can catch the
         base class and still get rejection-specific predicates without
         casting. P2.3 cross-language taxonomy contract."""
-        from angzarr_client.errors import CommandRejectedError
+        from angzarr.errors import CommandRejectedError
 
         err = CommandRejectedError.not_found("MISSING")
         assert isinstance(err, ClientError)
@@ -375,7 +375,7 @@ class TestCommandRejectedErrorPredicates:
 
     def test_details_carry_structured_context(self) -> None:
         """``details`` is the structured context, and the message's args."""
-        from angzarr_client.errors import CommandRejectedError
+        from angzarr.errors import CommandRejectedError
 
         err = CommandRejectedError.invalid_argument(
             "VALUE_NOT_POSITIVE", {"field": "amount"}
@@ -442,7 +442,7 @@ class TestConstructorDefaultsAndPassThrough:
         assert err.details == {"value": "9999"}
 
     def test_command_rejected_defaults(self) -> None:
-        from angzarr_client.errors import CommandRejectedError
+        from angzarr.errors import CommandRejectedError
 
         err = CommandRejectedError("GUARD_FAILED")
         assert err.status_code == "FAILED_PRECONDITION"
@@ -451,7 +451,7 @@ class TestConstructorDefaultsAndPassThrough:
         assert err.cover is None
 
     def test_command_rejected_keeps_cover(self) -> None:
-        from angzarr_client.errors import CommandRejectedError
+        from angzarr.errors import CommandRejectedError
 
         cover = object()
         err = CommandRejectedError("GUARD_FAILED", cover=cover)
@@ -507,7 +507,7 @@ class TestTheClientsOwnTimeout:
     def test_with_no_deadline_of_its_own_the_client_keys_nothing(self) -> None:
         # A call the caller set no timeout on has no deadline of the
         # caller's to report: the client invents none.
-        from angzarr_client.error_codes import codes
+        from angzarr.error_codes import codes
 
         err = GRPCError(MockRpcError(grpc.StatusCode.DEADLINE_EXCEEDED, "x"))
         assert err.code == codes.GRPC_ERROR
@@ -515,7 +515,7 @@ class TestTheClientsOwnTimeout:
     def test_only_a_deadline_exceeded_status_is_a_passed_deadline(self) -> None:
         # Any other bare status under a call with a timeout is not the
         # timeout: it stays unkeyed, as it was answered.
-        from angzarr_client.error_codes import codes
+        from angzarr.error_codes import codes
 
         err = GRPCError(
             MockRpcError(grpc.StatusCode.UNAVAILABLE, "x"), deadline=self.DEADLINE

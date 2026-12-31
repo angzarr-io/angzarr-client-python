@@ -9,21 +9,21 @@ import grpc
 import pytest
 from google.protobuf.timestamp_pb2 import Timestamp
 
-from angzarr_client._pb import (
+from angzarr._pb import (
     CommandBook,
     CommandPage,
     CommandResult,
     EventBook,
     Query,
 )
-from angzarr_client.client import (
+from angzarr.client import (
     _CHANNEL_OPTIONS,
     CommandHandlerClient,
     DomainClient,
     QueryClient,
 )
-from angzarr_client.errors import GRPCError
-from angzarr_client.helpers import uuid_to_proto
+from angzarr.errors import GRPCError
+from angzarr.helpers import uuid_to_proto
 
 TRACE = "0192f0c1-0000-7000-8000-00000000c0de"
 
@@ -61,7 +61,7 @@ class TestQueryClient:
         assert client._channel is channel
         assert client._stub is not None
 
-    @patch("angzarr_client.client.grpc.insecure_channel")
+    @patch("angzarr.client.grpc.insecure_channel")
     def test_connect(self, mock_channel: Mock) -> None:
         """connect creates client from endpoint."""
         mock_channel.return_value = Mock(spec=grpc.Channel)
@@ -70,14 +70,14 @@ class TestQueryClient:
         assert client is not None
 
     @patch.dict(os.environ, {"TEST_ENDPOINT": "env-host:9000"})
-    @patch("angzarr_client.client.grpc.insecure_channel")
+    @patch("angzarr.client.grpc.insecure_channel")
     def test_from_env_uses_env_var(self, mock_channel: Mock) -> None:
         """from_env uses environment variable."""
         mock_channel.return_value = Mock(spec=grpc.Channel)
         QueryClient.from_env("TEST_ENDPOINT", "default:8000")
         mock_channel.assert_called_once_with("env-host:9000", _CHANNEL_OPTIONS)
 
-    @patch("angzarr_client.client.grpc.insecure_channel")
+    @patch("angzarr.client.grpc.insecure_channel")
     def test_from_env_uses_default(self, mock_channel: Mock) -> None:
         """from_env uses default when env var not set."""
         # Use a unique var name that won't exist, don't clear all env vars
@@ -164,7 +164,7 @@ class TestCommandHandlerClient:
         assert client._channel is channel
         assert client._stub is not None
 
-    @patch("angzarr_client.client.grpc.insecure_channel")
+    @patch("angzarr.client.grpc.insecure_channel")
     def test_connect(self, mock_channel: Mock) -> None:
         """connect creates client from endpoint."""
         mock_channel.return_value = Mock(spec=grpc.Channel)
@@ -172,7 +172,7 @@ class TestCommandHandlerClient:
         mock_channel.assert_called_once_with("localhost:9000", _CHANNEL_OPTIONS)
 
     @patch.dict(os.environ, {"AGG_ENDPOINT": "agg-host:9000"})
-    @patch("angzarr_client.client.grpc.insecure_channel")
+    @patch("angzarr.client.grpc.insecure_channel")
     def test_from_env_uses_env_var(self, mock_channel: Mock) -> None:
         """from_env uses environment variable."""
         mock_channel.return_value = Mock(spec=grpc.Channel)
@@ -245,7 +245,7 @@ class TestCommandHandlerClient:
         )
         stopped = Mock(time_ns=Mock(return_value=1_700_000_000_000_000_000))
         with (
-            patch("angzarr_client.client.time", stopped),
+            patch("angzarr.client.time", stopped),
             pytest.raises(GRPCError) as err,
         ):
             client.handle(CommandBook(), timeout=2.5)
@@ -281,7 +281,7 @@ class TestDomainClient:
         assert isinstance(client.command_handler, CommandHandlerClient)
         assert isinstance(client.query, QueryClient)
 
-    @patch("angzarr_client.client.grpc.insecure_channel")
+    @patch("angzarr.client.grpc.insecure_channel")
     def test_connect(self, mock_channel: Mock) -> None:
         """connect creates client from endpoint."""
         mock_channel.return_value = Mock(spec=grpc.Channel)
@@ -289,7 +289,7 @@ class TestDomainClient:
         mock_channel.assert_called_once_with("localhost:9000", _CHANNEL_OPTIONS)
 
     @patch.dict(os.environ, {"DOMAIN_ENDPOINT": "domain-host:9000"})
-    @patch("angzarr_client.client.grpc.insecure_channel")
+    @patch("angzarr.client.grpc.insecure_channel")
     def test_from_env_uses_env_var(self, mock_channel: Mock) -> None:
         """from_env uses environment variable."""
         mock_channel.return_value = Mock(spec=grpc.Channel)
@@ -360,22 +360,22 @@ class TestTopLevelTransportExports:
     the crate root, matching Rust's `lib.rs` `pub use transport::{...}`."""
 
     def test_transport_mode_reachable_at_top_level(self) -> None:
-        import angzarr_client
-        from angzarr_client.client import TransportMode as ClientTransportMode
+        import angzarr
+        from angzarr.client import TransportMode as ClientTransportMode
 
-        assert angzarr_client.TransportMode is ClientTransportMode
+        assert angzarr.TransportMode is ClientTransportMode
 
     def test_resolve_ch_endpoint_reachable_at_top_level(self) -> None:
-        import angzarr_client
-        from angzarr_client.client import resolve_ch_endpoint as client_resolve
+        import angzarr
+        from angzarr.client import resolve_ch_endpoint as client_resolve
 
-        assert angzarr_client.resolve_ch_endpoint is client_resolve
+        assert angzarr.resolve_ch_endpoint is client_resolve
 
     def test_listed_in_dunder_all(self) -> None:
-        import angzarr_client
+        import angzarr
 
-        assert "TransportMode" in angzarr_client.__all__
-        assert "resolve_ch_endpoint" in angzarr_client.__all__
+        assert "TransportMode" in angzarr.__all__
+        assert "resolve_ch_endpoint" in angzarr.__all__
 
 
 class TestTopLevelBindAddressExports:
@@ -384,20 +384,20 @@ class TestTopLevelBindAddressExports:
     + `ENV_BIND_ADDRESS` + `DEFAULT_BIND_HOST`."""
 
     def test_resolve_bind_address_reachable(self) -> None:
-        import angzarr_client
-        from angzarr_client.server import resolve_bind_address as srv_fn
+        import angzarr
+        from angzarr.server import resolve_bind_address as srv_fn
 
-        assert angzarr_client.resolve_bind_address is srv_fn
+        assert angzarr.resolve_bind_address is srv_fn
 
     def test_constants_reachable(self) -> None:
-        import angzarr_client
+        import angzarr
 
-        assert angzarr_client.ENV_BIND_ADDRESS == "ANGZARR_BIND_ADDRESS"
-        assert angzarr_client.DEFAULT_BIND_HOST == "[::]"
+        assert angzarr.ENV_BIND_ADDRESS == "ANGZARR_BIND_ADDRESS"
+        assert angzarr.DEFAULT_BIND_HOST == "[::]"
 
     def test_listed_in_dunder_all(self) -> None:
-        import angzarr_client
+        import angzarr
 
-        assert "resolve_bind_address" in angzarr_client.__all__
-        assert "ENV_BIND_ADDRESS" in angzarr_client.__all__
-        assert "DEFAULT_BIND_HOST" in angzarr_client.__all__
+        assert "resolve_bind_address" in angzarr.__all__
+        assert "ENV_BIND_ADDRESS" in angzarr.__all__
+        assert "DEFAULT_BIND_HOST" in angzarr.__all__

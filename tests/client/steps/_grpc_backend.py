@@ -25,12 +25,12 @@ from dataclasses import dataclass
 
 import grpc
 
-from angzarr_client._pb import (
+from angzarr._pb import (
     CommandResult,
     EventBook,
     EventPage,
 )
-from angzarr_client.proto.io.angzarr.transport.distributed.v1 import (
+from angzarr.proto.io.angzarr.transport.distributed.v1 import (
     command_handler_pb2,
     command_handler_pb2_grpc,
     query_pb2_grpc,

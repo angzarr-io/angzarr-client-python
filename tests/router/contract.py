@@ -19,10 +19,10 @@ from dataclasses import dataclass, field
 
 from google.protobuf import any_pb2, text_format, timestamp_pb2
 
-from angzarr_client.proto.io.angzarr.component.v1 import (
+from angzarr.proto.io.angzarr.component.v1 import (
     command_handler_pb2 as handler_pb2,
 )
-from angzarr_client.proto.io.angzarr.component.v1 import (
+from angzarr.proto.io.angzarr.component.v1 import (
     command_handler_pb2_grpc,
     policy_pb2,
     policy_pb2_grpc,
@@ -31,8 +31,8 @@ from angzarr_client.proto.io.angzarr.component.v1 import (
     upcaster_pb2,
     upcaster_pb2_grpc,
 )
-from angzarr_client.proto.io.angzarr.v1 import types_pb2
-from angzarr_client.router import (
+from angzarr.proto.io.angzarr.v1 import types_pb2
+from angzarr.router import (
     AggregateDispatch,
     Bug,
     CommandContext,
@@ -50,7 +50,7 @@ from angzarr_client.router import (
     command,
     pack,
 )
-from angzarr_client.router.context import decode
+from angzarr.router.context import decode
 
 from .gen import counter_pb2, order_pb2
 
@@ -874,6 +874,6 @@ TEST_PROGRAM_VERSION = "0.0.0+test"
 def described(dispatch, program_version: str = TEST_PROGRAM_VERSION) -> tuple:
     """``dispatch`` and the descriptor ``describe`` builds for it, as a
     host of ``program_version`` registers a component."""
-    from angzarr_client import describe
+    from angzarr import describe
 
     return dispatch, describe(dispatch, program_version=program_version)

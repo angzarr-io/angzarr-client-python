@@ -14,7 +14,7 @@ from uuid import UUID
 import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from angzarr_client.testing import (
+from angzarr.testing import (
     DEFAULT_TEST_NAMESPACE,
     ScenarioContext,
     make_cover,

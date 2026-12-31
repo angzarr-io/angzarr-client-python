@@ -17,9 +17,9 @@ from uuid import UUID, uuid4
 import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from angzarr_client._pb import CommandResult
-from angzarr_client.client import DomainClient, TransportMode, resolve_ch_endpoint
-from angzarr_client.errors import ClientError
+from angzarr._pb import CommandResult
+from angzarr.client import DomainClient, TransportMode, resolve_ch_endpoint
+from angzarr.errors import ClientError
 
 from ._fakes import (
     GenericCommand,

@@ -6,9 +6,9 @@ from uuid import UUID as PyUUID
 import pytest
 from google.protobuf.any_pb2 import Any as ProtoAny
 
-from angzarr_client._pb import EventPage, Sequence
-from angzarr_client.errors import InvalidTimestampError
-from angzarr_client.helpers import (
+from angzarr._pb import EventPage, Sequence
+from angzarr.errors import InvalidTimestampError
+from angzarr.helpers import (
     CORRELATION_ID_HEADER,
     DEFAULT_EDITION,
     META_ANGZARR_DOMAIN,
@@ -41,11 +41,11 @@ class TestConstants:
 
     def test_there_is_no_wildcard_domain(self) -> None:
         # Decision 14.53: a projector lists every domain it reads.
-        import angzarr_client
-        import angzarr_client.helpers
-        import angzarr_client.router
+        import angzarr
+        import angzarr.helpers
+        import angzarr.router
 
-        for module in (angzarr_client, angzarr_client.helpers, angzarr_client.router):
+        for module in (angzarr, angzarr.helpers, angzarr.router):
             assert not hasattr(module, "WILDCARD_DOMAIN"), module.__name__
 
     def test_default_edition(self) -> None:
@@ -100,14 +100,14 @@ class TestEventsFromResponse:
 
     def test_returns_empty_for_no_events_field(self) -> None:
         """Returns empty list when events field not set."""
-        from angzarr_client._pb import CommandResult
+        from angzarr._pb import CommandResult
 
         resp = CommandResult()
         assert events_from_response(resp) == []
 
     def test_returns_pages_when_present(self) -> None:
         """Returns event pages when present."""
-        from angzarr_client._pb import CommandResult
+        from angzarr._pb import CommandResult
 
         resp = CommandResult()
         resp.accepted.events.pages.add().sequence.sequence = 1
@@ -137,7 +137,7 @@ class TestTypeUrlHelpers:
         the full proto package on the wire, so there's no prefix to
         strip. The function exists for cross-language API symmetry
         with Rust's ``convert::wire_name``."""
-        from angzarr_client.helpers import wire_name
+        from angzarr.helpers import wire_name
 
         assert wire_name("examples.OrderCreated") == "examples.OrderCreated"
         assert wire_name("io.angzarr.v1.Cover") == "io.angzarr.v1.Cover"
@@ -245,20 +245,20 @@ class TestDecodeEvent:
 
     def test_returns_none_for_none_page(self) -> None:
         """Returns None for None page."""
-        from angzarr_client._pb import Cover
+        from angzarr._pb import Cover
 
         assert decode_event(None, "Cover", Cover) is None
 
     def test_returns_none_for_no_event_field(self) -> None:
         """Returns None when event field not set."""
-        from angzarr_client._pb import Cover
+        from angzarr._pb import Cover
 
         page = EventPage(sequence=Sequence(sequence=1))
         assert decode_event(page, "Cover", Cover) is None
 
     def test_returns_none_for_type_mismatch(self) -> None:
         """Returns None when type URL doesn't match."""
-        from angzarr_client._pb import Cover
+        from angzarr._pb import Cover
 
         page = EventPage(sequence=Sequence(sequence=1))
         page.event.type_url = "type.googleapis.com/some.OtherType"
@@ -267,7 +267,7 @@ class TestDecodeEvent:
 
     def test_returns_decoded_message(self) -> None:
         """Returns decoded message when type matches."""
-        from angzarr_client._pb import Cover
+        from angzarr._pb import Cover
 
         # Create a cover and pack it
         cover = Cover(aggregate="test", edition="abc")
@@ -283,7 +283,7 @@ class TestDecodeEvent:
     def test_returns_none_when_msg_class_does_not_match_the_name(self) -> None:
         """The name matches the payload but msg_class is another type: Unpack
         refuses, and that is a mismatch: None, never an empty message."""
-        from angzarr_client._pb import Cover, EventBook
+        from angzarr._pb import Cover, EventBook
 
         page = EventPage(sequence=Sequence(sequence=1))
         page.event.Pack(Cover(aggregate="test"))
@@ -294,7 +294,7 @@ class TestDecodeEvent:
         the decoder's DecodeError: it is no mismatch, so no None."""
         from google.protobuf.message import DecodeError
 
-        from angzarr_client._pb import Cover
+        from angzarr._pb import Cover
 
         page = EventPage(sequence=Sequence(sequence=1))
         page.event.type_url = "type.googleapis.com/io.angzarr.v1.Cover"
@@ -368,38 +368,38 @@ class TestAdditionalHelpers:
     def test_bytes_to_uuid_text_16_bytes(self) -> None:
         from uuid import UUID as PyUUID
 
-        from angzarr_client.helpers import bytes_to_uuid_text
+        from angzarr.helpers import bytes_to_uuid_text
 
         u = PyUUID("12345678-1234-5678-1234-567812345678")
         assert bytes_to_uuid_text(u.bytes) == str(u)
 
     def test_bytes_to_uuid_text_non_16_bytes(self) -> None:
-        from angzarr_client.helpers import bytes_to_uuid_text
+        from angzarr.helpers import bytes_to_uuid_text
 
         assert bytes_to_uuid_text(b"\x01\x02") == "0102"
 
     def test_proto_uuid_to_text_none(self) -> None:
-        from angzarr_client.helpers import proto_uuid_to_text
+        from angzarr.helpers import proto_uuid_to_text
 
         assert proto_uuid_to_text(None) == ""
 
     def test_proto_uuid_to_text_value(self) -> None:
         from uuid import UUID as PyUUID
 
-        from angzarr_client.helpers import proto_uuid_to_text, uuid_to_proto
+        from angzarr.helpers import proto_uuid_to_text, uuid_to_proto
 
         u = PyUUID("12345678-1234-5678-1234-567812345678")
         assert proto_uuid_to_text(uuid_to_proto(u)) == str(u)
 
     def test_proto_uuid_to_hex_none(self) -> None:
-        from angzarr_client.helpers import proto_uuid_to_hex
+        from angzarr.helpers import proto_uuid_to_hex
 
         assert proto_uuid_to_hex(None) == ""
 
     def test_proto_uuid_to_hex_value(self) -> None:
         from uuid import UUID as PyUUID
 
-        from angzarr_client.helpers import proto_uuid_to_hex, uuid_to_proto
+        from angzarr.helpers import proto_uuid_to_hex, uuid_to_proto
 
         u = PyUUID("12345678-1234-5678-1234-567812345678")
         assert proto_uuid_to_hex(uuid_to_proto(u)) == u.bytes.hex()
@@ -412,16 +412,16 @@ class TestAdditionalHelpers:
     # dead-on-arrival helpers; their tests removed in lockstep.
 
     def test_type_matches_none_returns_false(self) -> None:
-        from angzarr_client._pb import Cover
-        from angzarr_client.helpers import type_matches
+        from angzarr._pb import Cover
+        from angzarr.helpers import type_matches
 
         assert type_matches(None, Cover) is False
 
     def test_type_matches_true(self) -> None:
         from google.protobuf.any_pb2 import Any
 
-        from angzarr_client._pb import Cover
-        from angzarr_client.helpers import type_matches
+        from angzarr._pb import Cover
+        from angzarr.helpers import type_matches
 
         any_proto = Any()
         any_proto.Pack(Cover(aggregate="x"))
@@ -430,8 +430,8 @@ class TestAdditionalHelpers:
     def test_try_unpack_returns_message(self) -> None:
         from google.protobuf.any_pb2 import Any
 
-        from angzarr_client._pb import Cover
-        from angzarr_client.helpers import try_unpack
+        from angzarr._pb import Cover
+        from angzarr.helpers import try_unpack
 
         any_proto = Any()
         any_proto.Pack(Cover(aggregate="x"))
@@ -441,8 +441,8 @@ class TestAdditionalHelpers:
     def test_try_unpack_returns_none_for_mismatch(self) -> None:
         from google.protobuf.any_pb2 import Any
 
-        from angzarr_client._pb import Cover, EventBook
-        from angzarr_client.helpers import try_unpack
+        from angzarr._pb import Cover, EventBook
+        from angzarr.helpers import try_unpack
 
         any_proto = Any()
         any_proto.Pack(EventBook())
@@ -453,8 +453,8 @@ class TestAdditionalHelpers:
         from google.protobuf.any_pb2 import Any
         from google.protobuf.message import DecodeError
 
-        from angzarr_client._pb import Cover
-        from angzarr_client.helpers import full_type_url_for, try_unpack
+        from angzarr._pb import Cover
+        from angzarr.helpers import full_type_url_for, try_unpack
 
         # The type URL names Cover, so this is no mismatch: the bytes are not
         # a protobuf encoding of anything, and the decoder's error surfaces.
@@ -466,8 +466,8 @@ class TestAdditionalHelpers:
         import pytest
         from google.protobuf.any_pb2 import Any
 
-        from angzarr_client._pb import Cover, EventBook
-        from angzarr_client.helpers import unpack
+        from angzarr._pb import Cover, EventBook
+        from angzarr.helpers import unpack
 
         any_proto = Any()
         any_proto.Pack(EventBook())
@@ -477,8 +477,8 @@ class TestAdditionalHelpers:
     def test_unpack_mismatch_names_expected_and_actual(self) -> None:
         from google.protobuf.any_pb2 import Any
 
-        from angzarr_client._pb import Cover, EventBook
-        from angzarr_client.helpers import unpack
+        from angzarr._pb import Cover, EventBook
+        from angzarr.helpers import unpack
 
         any_proto = Any()
         any_proto.Pack(EventBook())
@@ -492,8 +492,8 @@ class TestAdditionalHelpers:
     def test_unpack_returns_message(self) -> None:
         from google.protobuf.any_pb2 import Any
 
-        from angzarr_client._pb import Cover
-        from angzarr_client.helpers import unpack
+        from angzarr._pb import Cover
+        from angzarr.helpers import unpack
 
         any_proto = Any()
         any_proto.Pack(Cover(aggregate="xyz"))
@@ -501,14 +501,14 @@ class TestAdditionalHelpers:
         assert msg.aggregate == "xyz"
 
     def test_full_type_name(self) -> None:
-        from angzarr_client._pb import Cover
-        from angzarr_client.helpers import full_type_name
+        from angzarr._pb import Cover
+        from angzarr.helpers import full_type_name
 
         assert full_type_name(Cover) == "io.angzarr.v1.Cover"
 
     def test_full_type_url_for_and_alias(self) -> None:
-        from angzarr_client._pb import Cover
-        from angzarr_client.helpers import (
+        from angzarr._pb import Cover
+        from angzarr.helpers import (
             full_type_url,
             full_type_url_for,
         )
@@ -519,8 +519,8 @@ class TestAdditionalHelpers:
     def test_decode_event_propagates_an_unpack_failure(self, monkeypatch) -> None:
         import pytest
 
-        from angzarr_client._pb import Cover, EventPage
-        from angzarr_client.helpers import decode_event
+        from angzarr._pb import Cover, EventPage
+        from angzarr.helpers import decode_event
 
         page = EventPage(sequence=Sequence(sequence=1))
         page.event.Pack(Cover(aggregate="x"))
@@ -545,7 +545,7 @@ class TestCorrelatedMetadata:
     (``x-correlation-id`` header), per-language idiomatic call shape."""
 
     def test_returns_metadata_pair_for_non_empty_id(self) -> None:
-        from angzarr_client.helpers import (
+        from angzarr.helpers import (
             CORRELATION_ID_HEADER,
             correlated_metadata,
         )
@@ -554,12 +554,12 @@ class TestCorrelatedMetadata:
         assert md == [(CORRELATION_ID_HEADER, "abc-123")]
 
     def test_returns_empty_list_for_empty_id(self) -> None:
-        from angzarr_client.helpers import correlated_metadata
+        from angzarr.helpers import correlated_metadata
 
         assert correlated_metadata("") == []
 
     def test_uuid_format_id_passes_through(self) -> None:
-        from angzarr_client.helpers import (
+        from angzarr.helpers import (
             CORRELATION_ID_HEADER,
             correlated_metadata,
         )
@@ -571,13 +571,13 @@ class TestCorrelatedMetadata:
     def test_header_value_is_x_correlation_id(self) -> None:
         # Cross-language wire contract — Rust and every grpc-py caller
         # must agree on this exact header name.
-        from angzarr_client.helpers import CORRELATION_ID_HEADER
+        from angzarr.helpers import CORRELATION_ID_HEADER
 
         assert CORRELATION_ID_HEADER == "x-correlation-id"
 
     def test_alphanumeric_dash_underscore_id_passes(self) -> None:
         # Mirrors Rust's `test_correlated_request_with_common_id_formats`.
-        from angzarr_client.helpers import (
+        from angzarr.helpers import (
             CORRELATION_ID_HEADER,
             correlated_metadata,
         )
@@ -590,7 +590,7 @@ class TestCorrelatedMetadata:
         # grpc-py expects metadata as a list/iterable of 2-tuples; pin
         # the outer container shape to avoid silently passing the wrong
         # type to a stub call.
-        from angzarr_client.helpers import correlated_metadata
+        from angzarr.helpers import correlated_metadata
 
         assert isinstance(correlated_metadata("x"), list)
         assert isinstance(correlated_metadata("x")[0], tuple)
@@ -598,7 +598,7 @@ class TestCorrelatedMetadata:
 
     def test_proto_uuid_renders_its_text_form(self) -> None:
         # Correlation travels as a proto UUID (CommandPage.correlation_id); the header carries its standard text form.
-        from angzarr_client.helpers import correlated_metadata
+        from angzarr.helpers import correlated_metadata
 
         u = PyUUID("0192f0c1-0000-7000-8000-00000000c0de")
         assert correlated_metadata(uuid_to_proto(u)) == [
@@ -606,8 +606,8 @@ class TestCorrelatedMetadata:
         ]
 
     def test_unset_proto_uuid_skips_the_header(self) -> None:
-        from angzarr_client._pb import UUID
-        from angzarr_client.helpers import correlated_metadata
+        from angzarr._pb import UUID
+        from angzarr.helpers import correlated_metadata
 
         assert correlated_metadata(UUID()) == []
         assert correlated_metadata(None) == []

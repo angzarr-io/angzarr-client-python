@@ -12,7 +12,7 @@ something a person reads:
   reason keys (each package's ``reasons.en-US.ftl``, shipped beside its
   generated protos: core's, the local-process transport's and the
   distributed transport's; decisions 14.60 and 14.64) for a framework key, this package's own
-  (``locales/en-US/angzarr-client.ftl``) for one of its own codes. A code
+  (``locales/en-US/angzarr.ftl``) for one of its own codes. A code
   in neither renders as :func:`display` does.
 
 The catalogs use a subset of Fluent: messages over one or more lines, ``{ $arg }``
@@ -40,7 +40,7 @@ SPEC_CATALOGS = tuple(
         "io/angzarr/transport/distributed/v1",
     )
 )
-CLIENT_CATALOG = _HERE / "locales" / "en-US" / "angzarr-client.ftl"
+CLIENT_CATALOG = _HERE / "locales" / "en-US" / "angzarr.ftl"
 
 _MESSAGE = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*) =(?: (.*))?$")
 _VARIANT = re.compile(r"(\*?)\[([A-Za-z0-9_-]+)\]")

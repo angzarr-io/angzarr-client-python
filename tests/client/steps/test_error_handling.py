@@ -1,7 +1,7 @@
 """Step defs for parity/client/error_handling.feature.
 
 Real-error-class port mirroring tests/steps/error_handling.rs. Uses
-angzarr_client.errors directly so every predicate and gRPC status-code
+angzarr.errors directly so every predicate and gRPC status-code
 round-trip is exercised against the production error hierarchy. A
 builder's and a timestamp's error come from the builders themselves, and the
 access denial from a real call to a server answering one (decision 14.37:
@@ -23,16 +23,16 @@ from google.protobuf import any_pb2, duration_pb2
 from google.rpc import code_pb2, error_details_pb2, status_pb2
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from angzarr_client import (
+from angzarr import (
     CommandBuilder,
     CommandHandlerClient,
     QueryBuilder,
     QueryClient,
 )
-from angzarr_client._pb import Query
-from angzarr_client.diagnostic import display, render
-from angzarr_client.error_codes import codes, keys
-from angzarr_client.errors import (
+from angzarr._pb import Query
+from angzarr.diagnostic import display, render
+from angzarr.error_codes import codes, keys
+from angzarr.errors import (
     ClientError,
     ConnectionError,
     GRPCError,
@@ -40,9 +40,9 @@ from angzarr_client.errors import (
     InvalidTimestampError,
     TransportError,
 )
-from angzarr_client.proto.io.angzarr.transport.distributed.v1 import query_pb2_grpc
-from angzarr_client.proto.io.angzarr.v1 import reason_args, types_pb2
-from angzarr_client.router import CodedError, GrpcCode
+from angzarr.proto.io.angzarr.transport.distributed.v1 import query_pb2_grpc
+from angzarr.proto.io.angzarr.v1 import reason_args, types_pb2
+from angzarr.router import CodedError, GrpcCode
 
 from ._fakes import GenericCommand, TestBackend, cover, order_type_url, root_for
 
@@ -302,7 +302,7 @@ def _when_inspect_reason(state: _State) -> None:
 def _when_compare_key(state: _State, key: str) -> None:
     # The key as the generated enum names it: its value's name, never its
     # number.
-    from angzarr_client.proto.io.angzarr.v1 import reasons_pb2
+    from angzarr.proto.io.angzarr.v1 import reasons_pb2
 
     named = reasons_pb2.AngzarrReason.Name(reasons_pb2.AngzarrReason.Value(key))
     state.same_key = _err(state).code == named
@@ -458,7 +458,7 @@ def _then_key_is(state: _State, key: str) -> None:
 
 @then(parsers.parse('it is the value of enum {enum} in package "{package}"'))
 def _then_value_of_enum(state: _State, enum: str, package: str) -> None:
-    module = importlib.import_module(f"angzarr_client.proto.{package}.reasons_pb2")
+    module = importlib.import_module(f"angzarr.proto.{package}.reasons_pb2")
     assert module.DESCRIPTOR.package == package
     assert state.key in module.DESCRIPTOR.enum_types_by_name[enum].values_by_name
 
@@ -472,7 +472,7 @@ def _then_key_status(state: _State, status: str) -> None:
         "io/angzarr/transport/distributed/v1",
     ):
         module = importlib.import_module(
-            f"angzarr_client.proto.{package.replace('/', '.')}.reason_args"
+            f"angzarr.proto.{package.replace('/', '.')}.reason_args"
         )
         statuses = runpy.run_path(module.__file__)["STATUSES"]
         if state.key in statuses:

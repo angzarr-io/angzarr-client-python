@@ -11,7 +11,7 @@ from uuid import UUID
 import pytest
 from pytest_bdd import parsers, scenarios, then, when
 
-import angzarr_client as ac
+import angzarr as ac
 
 scenarios("parity/client/identity.feature")
 

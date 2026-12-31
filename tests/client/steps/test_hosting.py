@@ -20,11 +20,11 @@ from google.protobuf import wrappers_pb2
 from grpc_health.v1 import health_pb2, health_pb2_grpc
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from angzarr_client import ComponentHost, ConfigurationError, describe
-from angzarr_client.proto.io.angzarr.component.v1 import (
+from angzarr import ComponentHost, ConfigurationError, describe
+from angzarr.proto.io.angzarr.component.v1 import (
     command_handler_pb2_grpc,
 )
-from angzarr_client.router import (
+from angzarr.router import (
     AggregateDispatch,
     Rebuilder,
     Router,

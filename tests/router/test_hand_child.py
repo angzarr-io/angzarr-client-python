@@ -1,5 +1,5 @@
 """A component written by hand (tests/router/hand.py's tables and a
-descriptor from :func:`angzarr_client.describe`; no generated code)
+descriptor from :func:`angzarr.describe`; no generated code)
 launched as a child process and served to its parent.
 
 Why it exists: a hand-written component of every kind must be launchable as
@@ -14,7 +14,7 @@ from __future__ import annotations
 import grpc
 import pytest
 
-from angzarr_client.proto.io.angzarr.component.v1 import (
+from angzarr.proto.io.angzarr.component.v1 import (
     component_pb2,
     component_pb2_grpc,
 )

@@ -1,6 +1,6 @@
 """Environment-driven settings for component processes: logging and the
 transport (TCP address or Unix socket) a component host binds. The host
-itself is :class:`angzarr_client.host.ComponentHost`."""
+itself is :class:`angzarr.host.ComponentHost`."""
 
 from __future__ import annotations
 

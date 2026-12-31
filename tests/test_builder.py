@@ -7,16 +7,16 @@ from uuid import uuid4
 import pytest
 from google.protobuf.wrappers_pb2 import StringValue
 
-from angzarr_client._pb import (
+from angzarr._pb import (
     CommandResult,
     EventBook,
 )
-from angzarr_client.builder import (
+from angzarr.builder import (
     CommandBuilder,
     QueryBuilder,
 )
-from angzarr_client.errors import InvalidArgumentError, InvalidTimestampError
-from angzarr_client.helpers import proto_to_uuid
+from angzarr.errors import InvalidArgumentError, InvalidTimestampError
+from angzarr.helpers import proto_to_uuid
 
 COMMAND_ID = PyUUID("0192f0c1-0000-7000-8000-00000000c0d1")
 CORR = PyUUID("0192f0c1-0000-7000-8000-00000000c0de")

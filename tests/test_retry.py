@@ -1,10 +1,10 @@
-"""Tests for angzarr_client.retry."""
+"""Tests for angzarr.retry."""
 
 from __future__ import annotations
 
 import pytest
 
-from angzarr_client.retry import ExponentialBackoffRetry, default_retry_policy
+from angzarr.retry import ExponentialBackoffRetry, default_retry_policy
 
 
 class TestExponentialBackoffRetry:

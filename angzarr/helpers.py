@@ -1,7 +1,7 @@
 """Pure utility helpers for working with Angzarr proto types.
 
 Cover/book/page accessors live on the wrapper classes in
-``angzarr_client.wrappers`` (e.g. ``Cover.domain()``,
+``angzarr.wrappers`` (e.g. ``Cover.domain()``,
 ``EventBook.next_sequence()``). What stays here are functions that
 either don't take a wrapped proto, take a primitive, or build a new
 proto from scratch.
@@ -132,7 +132,7 @@ def wire_name(full_name: str) -> str:
     """Cross-language alias — identity in Python.
 
     Audit finding #32. Python's protoc emits ``DESCRIPTOR.full_name`` and
-    ``Pack()`` type URLs with the full ``angzarr_client.proto.*`` package
+    ``Pack()`` type URLs with the full ``angzarr.proto.*`` package
     prefix already, so no stripping is needed. The shim exists so
     cross-language code can call ``wire_name`` in either language.
     """

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from angzarr_client.router import Router
+from angzarr.router import Router
 
 from .contract import Observed, counter_aggregate
 

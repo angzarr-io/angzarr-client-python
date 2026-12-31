@@ -5,7 +5,7 @@ The code generator writes every component's descriptor at build time. That
 is replaceable by hand: ``describe(dispatch, ...)`` builds the descriptor
 from the dispatch table a hand-written component registers::
 
-    from angzarr_client import ComponentHost, describe
+    from angzarr import ComponentHost, describe
 
     table = ProjectorDispatch("Totals", TotalsView).for_aggregates("alpha", "beta")
     host = ComponentHost(program_version=__version__)

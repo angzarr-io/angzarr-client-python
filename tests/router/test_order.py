@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from angzarr_client.router import (
+from angzarr.router import (
     AggregateDispatch,
     CodedError,
     CommandContext,

@@ -35,8 +35,8 @@ from google.protobuf.any_pb2 import Any as ProtoAny
 from google.protobuf.timestamp_pb2 import Timestamp
 from google.rpc import error_details_pb2, status_pb2
 
-from angzarr_client import client as client_module
-from angzarr_client._pb import (
+from angzarr import client as client_module
+from angzarr._pb import (
     CommandBook,
     CommandPage,
     CommandResult,
@@ -47,14 +47,14 @@ from angzarr_client._pb import (
     Query,
     Sequence,
 )
-from angzarr_client.helpers import TYPE_URL_PREFIX
-from angzarr_client.proto.io.angzarr.component.v1 import (
+from angzarr.helpers import TYPE_URL_PREFIX
+from angzarr.proto.io.angzarr.component.v1 import (
     command_handler_pb2 as handler_pb2,
 )
-from angzarr_client.proto.io.angzarr.transport.distributed.v1 import (
+from angzarr.proto.io.angzarr.transport.distributed.v1 import (
     command_handler_pb2 as coordinator_pb2,
 )
-from angzarr_client.proto.io.angzarr.v1 import types_pb2
+from angzarr.proto.io.angzarr.v1 import types_pb2
 
 
 class StubRpcError(grpc.RpcError):
@@ -500,7 +500,7 @@ def route_endpoints(monkeypatch, *backends: TestBackend) -> None:
     """Make the client's endpoint dialing reach the given backends.
 
     ``connect`` / ``from_env`` / ``for_domain`` resolve an endpoint string
-    and hand it to ``angzarr_client.client._create_channel``; this routes
+    and hand it to ``angzarr.client._create_channel``; this routes
     each backend's ``endpoint`` to a new :class:`FakeChannel` on it and any
     other endpoint to a channel with nothing listening.
     """

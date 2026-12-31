@@ -12,13 +12,13 @@ from __future__ import annotations
 
 import pytest
 
-from angzarr_client import compute_root
-from angzarr_client.proto.io.angzarr.component.v1 import (
+from angzarr import compute_root
+from angzarr.proto.io.angzarr.component.v1 import (
     command_handler_pb2 as handler_pb2,
 )
-from angzarr_client.proto.io.angzarr.component.v1 import policy_pb2
-from angzarr_client.proto.io.angzarr.v1 import types_pb2
-from angzarr_client.router import (
+from angzarr.proto.io.angzarr.component.v1 import policy_pb2
+from angzarr.proto.io.angzarr.v1 import types_pb2
+from angzarr.router import (
     AggregateDispatch,
     CodedError,
     Emit,

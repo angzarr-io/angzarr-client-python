@@ -8,8 +8,8 @@ from typing import Any
 import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from angzarr_client import CommandRejectedError
-from angzarr_client.retry import ExponentialBackoffRetry, default_retry_policy
+from angzarr import CommandRejectedError
+from angzarr.retry import ExponentialBackoffRetry, default_retry_policy
 
 scenarios("parity/client/retry.feature")
 

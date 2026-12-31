@@ -1,8 +1,8 @@
-# angzarr-client (Python)
+# angzarr (Python)
 
 The home of [Angzarr](https://angzarr.io) for Python:
 
-- **`angzarr_client.router`**: the router, native Python (decision 14.42).
+- **`angzarr.router`**: the router, native Python (decision 14.42).
   It hosts one component (an aggregate, a policy or a projector) on the
   component contract's messages (`io.angzarr.component.v1`) and does only
   dispatch. It routes by type URL, folds the history the coordinator
@@ -21,7 +21,7 @@ The home of [Angzarr](https://angzarr.io) for Python:
   serves the component's kind service and `ComponentService`, health and
   readiness, the transport the environment selects, and the application's
   own services.
-- **`angzarr_client.testing`**: test helpers (`make_cover`,
+- **`angzarr.testing`**: test helpers (`make_cover`,
   `make_event_book`, `uuid_for`, `ScenarioContext`, and others), imported
   from that module explicitly.
 
@@ -31,7 +31,7 @@ Pure Python. Wheels carry the generated framework protos; installing from
 git builds the wheel, generating them with grpcio-tools:
 
 ```bash
-pip install "angzarr-client @ git+https://github.com/angzarr-io/angzarr-client-python@<commit>"
+pip install "angzarr @ git+https://github.com/angzarr-io/angzarr-client-python@<commit>"
 ```
 
 ## Generating a component
@@ -51,7 +51,7 @@ package.
 Implement the stub and host it:
 
 ```python
-from angzarr_client import ComponentHost, configure_logging
+from angzarr import ComponentHost, configure_logging
 from myapp._version import __version__  # versionator output emit python > myapp/_version.py
 from myapp._descriptor import DESCRIPTOR  # the ComponentDescriptor the CLI generated
 from myapp._gen.my.v1.thing_aggregate_angzarr import new_thing_aggregate_dispatch
@@ -111,7 +111,7 @@ names another stream than it was sent to is refused
 ### Writing a component by hand
 
 Everything the CLI generates can be replaced by hand. The dispatch table
-is `angzarr_client.router`'s `AggregateDispatch`, `PolicyDispatch` or
+is `angzarr.router`'s `AggregateDispatch`, `PolicyDispatch` or
 `ProjectorDispatch`, filled in with its handlers.
 Handlers are ordinary synchronous functions, run on the host's worker
 pool. An `async def` one, which nothing would await, is refused where it is
@@ -119,8 +119,8 @@ registered (`FUNCTION_ASYNC`, naming it), and so is a fold or an applier that
 `yield`s (`FUNCTION_YIELDS`). `describe` builds the descriptor from the table:
 
 ```python
-from angzarr_client import ComponentHost, describe
-from angzarr_client.router import (
+from angzarr import ComponentHost, describe
+from angzarr.router import (
     AggregateDispatch, Emit, PolicyDispatch, ProjectorDispatch, Rebuilder,
     Refused, command, fact,
 )
@@ -200,12 +200,12 @@ An upcaster brings stored events, and commands or facts sent in an old
 shape, to their current shape (angzarr-project's
 `docs/design/upcasting.md`). It is part of its component, served by a
 process of its own, and only that component's coordinator calls it.
-`UpcasterDispatch` (`angzarr_client.router`) holds its rules, each
+`UpcasterDispatch` (`angzarr.router`) holds its rules, each
 registered with the fully-qualified type it takes and the one it produces:
 
 ```python
-from angzarr_client import ComponentHost
-from angzarr_client.router import UpcasterDispatch
+from angzarr import ComponentHost
+from angzarr.router import UpcasterDispatch
 
 upcaster = (
     UpcasterDispatch("counter-upcaster", "counter")
@@ -235,7 +235,7 @@ component and calls the sidecar only for payloads a rule takes.
 
 angzarr-embedded (the Rust runtime that runs inside an application)
 launches a Python component as a child process and calls it over gRPC on a
-Unix socket. The child calls `run_child(host)` (`angzarr_client.child`)
+Unix socket. The child calls `run_child(host)` (`angzarr.child`)
 instead of `host.run()`. The launch protocol is angzarr-project's
 `docs/design/child-protocol.md`, the same for every language; this package
 runs its scenarios, `parity/client/child.feature`, against `run_child`.
@@ -256,7 +256,7 @@ runs its scenarios, `parity/client/child.feature`, against `run_child`.
 ## Coordinator clients
 
 ```python
-from angzarr_client import DomainClient
+from angzarr import DomainClient
 
 client = DomainClient.connect("localhost:1310")
 result = (
@@ -309,7 +309,7 @@ router tier's fixtures).
 
 | recipe | does |
 |---|---|
-| `just proto` | generate the framework protos into `angzarr_client/proto/` (grpcio-tools; `scripts/proto_build.py`) |
+| `just proto` | generate the framework protos into `angzarr/proto/` (grpcio-tools; `scripts/proto_build.py`) |
 | `just build` | sdist + pure-Python wheel (the wheel build runs `just proto`'s code), then install the wheel in a clean environment and check it loads |
 | `just cli` | install the angzarr CLI at the pinned `CLI_REV` into `.tools/` with cargo (`ANGZARR_CLI=<binary>` uses another build) |
 | `just contract-gen` | generate the handler-contract tier's fixture messages into `tests/router/gen/` |

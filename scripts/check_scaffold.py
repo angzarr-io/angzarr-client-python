@@ -25,7 +25,7 @@ import importlib
 import pathlib
 import sys
 
-from angzarr_client import describe
+from angzarr import describe
 
 
 class _Recorder:

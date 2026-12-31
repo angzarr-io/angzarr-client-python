@@ -5,15 +5,15 @@ from uuid import UUID
 
 import pytest
 
-from angzarr_client._pb import CommandBook, CommandPage, Cover, Query
-from angzarr_client.client import (
+from angzarr._pb import CommandBook, CommandPage, Cover, Query
+from angzarr.client import (
     CommandHandlerClient,
     DomainClient,
     QueryClient,
     _invoke,
 )
-from angzarr_client.errors import TransportError
-from angzarr_client.helpers import uuid_to_proto
+from angzarr.errors import TransportError
+from angzarr.helpers import uuid_to_proto
 
 CORRELATION = UUID("0192f0c1-0000-7000-8000-000000000001")
 

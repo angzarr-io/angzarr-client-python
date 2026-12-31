@@ -8,7 +8,7 @@ sagas, and other components. It includes:
 - **Scenario context**: BDD-style context for tracking test state
 
 Example usage:
-    from angzarr_client.testing import (
+    from angzarr.testing import (
         ScenarioContext,
         uuid_for,
         make_cover,

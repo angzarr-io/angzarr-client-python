@@ -6,9 +6,9 @@ Used by the wheel build hook (hatch_build.py) and the just recipes, so a
 ``just build``:
 
 - ``generate_protos``: the framework protos (angzarr-project) as Python
-  modules under angzarr_client/proto/, generated with grpcio-tools (protoc
+  modules under angzarr/proto/, generated with grpcio-tools (protoc
   and the gRPC plugin; no network), imports rerooted under
-  ``angzarr_client.proto``: core (``io.angzarr.v1``), the component
+  ``angzarr.proto``: core (``io.angzarr.v1``), the component
   contract (``io.angzarr.component.v1``) and both transports
   (``io.angzarr.transport.{embedded,distributed}.v1``; decision 14.64);
   with them, for each package with reason keys, each key's args and status,
@@ -29,7 +29,7 @@ import shutil
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-PROTO_OUT = ROOT / "angzarr_client" / "proto"
+PROTO_OUT = ROOT / "angzarr" / "proto"
 PROJECT_PROTO = ROOT / "angzarr-project" / "proto"
 FIXTURE_PROTO = ROOT / "angzarr-project" / "features" / "handler-contract" / "fixture"
 FIXTURE_OUT = ROOT / "tests" / "router" / "gen"
@@ -57,7 +57,7 @@ REASON_PACKAGES = {
 CORE_REASONS = "io/angzarr/v1"
 
 # Where the generated framework modules live, by proto package root.
-FRAMEWORK = {"io": "angzarr_client.proto.io", "sererr": "angzarr_client.proto.sererr"}
+FRAMEWORK = {"io": "angzarr.proto.io", "sererr": "angzarr.proto.sererr"}
 
 
 class ProtoBuildError(RuntimeError):

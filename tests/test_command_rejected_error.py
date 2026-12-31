@@ -2,7 +2,7 @@
 
 import pytest
 
-from angzarr_client.errors import CommandRejectedError
+from angzarr.errors import CommandRejectedError
 
 
 def test_command_rejected_error_is_exception():

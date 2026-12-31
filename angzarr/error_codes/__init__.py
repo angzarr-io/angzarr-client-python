@@ -10,8 +10,8 @@ Audit finding #59 (structural error model). Two sub-modules:
 
 English is never passed to an error (decision 14.37): it is rendered where
 the error is shown, from a catalog keyed by the code
-(:func:`angzarr_client.diagnostic.render`): the spec's for a framework
-reason key, ``locales/en-US/angzarr-client.ftl`` for the package's own.
+(:func:`angzarr.diagnostic.render`): the spec's for a framework
+reason key, ``locales/en-US/angzarr.ftl`` for the package's own.
 Adding a new error: add its code here and its message there.
 """
 

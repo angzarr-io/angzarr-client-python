@@ -5,9 +5,9 @@ from unittest.mock import Mock
 import grpc
 import pytest
 
-from angzarr_client._pb import CommandBook, Query
-from angzarr_client.client import CommandHandlerClient, DomainClient, QueryClient
-from angzarr_client.retry import RetryPolicy
+from angzarr._pb import CommandBook, Query
+from angzarr.client import CommandHandlerClient, DomainClient, QueryClient
+from angzarr.retry import RetryPolicy
 
 CHANNEL_CLIENTS = [QueryClient, CommandHandlerClient, DomainClient]
 

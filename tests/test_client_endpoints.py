@@ -3,7 +3,7 @@
 import grpc
 import pytest
 
-from angzarr_client.client import (
+from angzarr.client import (
     _CHANNEL_OPTIONS,
     TransportMode,
     _create_channel,

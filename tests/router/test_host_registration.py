@@ -13,14 +13,14 @@ from __future__ import annotations
 
 import pytest
 
-from angzarr_client import ComponentHost, describe
-from angzarr_client.host import COMPONENT_SERVICE
-from angzarr_client.proto.io.angzarr.component.v1 import (
+from angzarr import ComponentHost, describe
+from angzarr.host import COMPONENT_SERVICE
+from angzarr.proto.io.angzarr.component.v1 import (
     component_pb2,
     component_pb2_grpc,
 )
-from angzarr_client.proto.io.angzarr.v1 import types_pb2
-from angzarr_client.router import Router
+from angzarr.proto.io.angzarr.v1 import types_pb2
+from angzarr.router import Router
 
 from . import contract as fx
 from .contract import described

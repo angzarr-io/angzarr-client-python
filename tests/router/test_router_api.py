@@ -18,8 +18,8 @@ from google.protobuf import any_pb2
 from google.protobuf.message import DecodeError
 from google.rpc import error_details_pb2
 
-from angzarr_client.proto.io.angzarr.v1 import reason_args, types_pb2
-from angzarr_client.router import (
+from angzarr.proto.io.angzarr.v1 import reason_args, types_pb2
+from angzarr.router import (
     AggregateDispatch,
     Bug,
     CodedError,
@@ -35,9 +35,9 @@ from angzarr_client.router import (
     any_decode_error,
     pack,
 )
-from angzarr_client.router import errors as router_errors
-from angzarr_client.router.context import decode
-from angzarr_client.validation import (
+from angzarr.router import errors as router_errors
+from angzarr.router.context import decode
+from angzarr.validation import (
     require_exists,
     require_non_negative,
     require_not_empty,

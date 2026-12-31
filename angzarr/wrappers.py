@@ -13,8 +13,8 @@ and define their own surface.
 
 Naming: wrapper class names shadow the proto type names. Internal code
 that wants the raw proto imports it from
-``angzarr_client.proto.angzarr`` directly; user code reaches for the
-wrapper from ``angzarr_client``.
+``angzarr.proto.angzarr`` directly; user code reaches for the
+wrapper from ``angzarr``.
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ from .helpers import type_url_matches
 T = TypeVar("T")
 
 # Canonical domain identifiers — user code reaches for these via
-# ``from angzarr_client import UNKNOWN_DOMAIN`` etc.
+# ``from angzarr import UNKNOWN_DOMAIN`` etc.
 UNKNOWN_DOMAIN = "unknown"
 
 

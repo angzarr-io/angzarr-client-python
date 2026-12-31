@@ -1,4 +1,4 @@
-"""Tests for angzarr_client.server common utilities."""
+"""Tests for angzarr.server common utilities."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from datetime import datetime
 import pytest
 import structlog
 
-from angzarr_client import server as srv
+from angzarr import server as srv
 
 
 @pytest.fixture(autouse=True)

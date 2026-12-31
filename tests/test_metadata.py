@@ -1,4 +1,4 @@
-"""Tests for angzarr_client._metadata: the version of the distribution that
+"""Tests for angzarr._metadata: the version of the distribution that
 installed a package, found from the package's name.
 
 The suite runs against an editable install, whose metadata maps no package
@@ -8,10 +8,13 @@ names the distribution (a wheel install), one where it has no entry.
 
 from __future__ import annotations
 
+from importlib.metadata import metadata
+from importlib.util import find_spec
+
 import pytest
 
-import angzarr_client
-from angzarr_client import _metadata
+import angzarr
+from angzarr import _metadata
 
 
 @pytest.fixture
@@ -43,6 +46,12 @@ def test_a_package_the_metadata_does_not_map_is_its_own_distribution(
 
 
 def test_the_package_version_is_its_installed_distributions() -> None:
-    assert angzarr_client.__version__ == _metadata.installed_version(
-        angzarr_client.__name__
-    )
+    assert angzarr.__version__ == _metadata.installed_version(angzarr.__name__)
+
+
+def test_the_library_is_installed_and_imported_as_angzarr() -> None:
+    """An author writes one name, in his project's file and in his imports. The
+    former import name is gone: a leftover of it would hide a file that was
+    not moved."""
+    assert metadata("angzarr")["Name"] == angzarr.__name__ == "angzarr"
+    assert find_spec("angzarr_client") is None

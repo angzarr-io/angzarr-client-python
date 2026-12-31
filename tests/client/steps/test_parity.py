@@ -1,8 +1,8 @@
 """Step defs for parity/client/parity.feature.
 
 Verifies the canonical cross-language public surface is exposed from
-angzarr_client's public root (and the testing helpers from
-angzarr_client.testing only).
+angzarr's public root (and the testing helpers from
+angzarr.testing only).
 """
 
 from __future__ import annotations
@@ -15,9 +15,9 @@ from pytest_bdd import given, parsers, scenarios, then
 scenarios("parity/client/parity.feature")
 
 
-_SEARCH_PATHS = ("angzarr_client",)
+_SEARCH_PATHS = ("angzarr",)
 
-_TESTING_MODULE = "angzarr_client.testing"
+_TESTING_MODULE = "angzarr.testing"
 
 # Every name the testing scenario requires from the testing module.
 _TESTING_HELPERS: set[str] = set()
@@ -49,14 +49,14 @@ def _resolve(name: str) -> Any:
 def _assert_exported(name: str) -> None:
     obj = _resolve(name)
     assert obj is not None, (
-        f'"{name}" was not found in angzarr_client or any canonical subpackage '
+        f'"{name}" was not found in angzarr or any canonical subpackage '
         f"(searched: {', '.join(_SEARCH_PATHS)})"
     )
 
 
 @given("the angzarr client library is importable at its public root")
 def _given_importable() -> None:
-    importlib.import_module("angzarr_client")
+    importlib.import_module("angzarr")
 
 
 @then(parsers.parse('the "{name}" symbol is exported'))
@@ -85,10 +85,10 @@ def _then_testing_export(name: str) -> None:
 
 @then("none of the testing helpers is exported from the client's root")
 def _then_testing_gated() -> None:
-    root = importlib.import_module("angzarr_client")
+    root = importlib.import_module("angzarr")
     assert _TESTING_HELPERS, "no testing helpers were named before this step"
     leaked = sorted(n for n in _TESTING_HELPERS if hasattr(root, n))
-    assert not leaked, f"testing helpers exported from angzarr_client: {leaked}"
+    assert not leaked, f"testing helpers exported from angzarr: {leaked}"
 
 
 # Root names a dispatch engine of its own would export (decorators, Router
@@ -125,7 +125,7 @@ _ENGINE_NAMES = (
 
 @then("the router binding is exported from the router module")
 def _then_router_module() -> None:
-    router = importlib.import_module("angzarr_client.router")
+    router = importlib.import_module("angzarr.router")
     for name in (
         "Router",
         "AggregateDispatch",
@@ -135,7 +135,7 @@ def _then_router_module() -> None:
         "Rebuilder",
         "CodedError",
     ):
-        assert hasattr(router, name), f"angzarr_client.router lacks {name}"
+        assert hasattr(router, name), f"angzarr.router lacks {name}"
 
 
 @then(
@@ -143,9 +143,9 @@ def _then_router_module() -> None:
     "Router builders, handler gRPC adapters or compensation helpers"
 )
 def _then_no_engine_at_root() -> None:
-    root = importlib.import_module("angzarr_client")
+    root = importlib.import_module("angzarr")
     leaked = [n for n in _ENGINE_NAMES if hasattr(root, n) or n in root.__all__]
-    assert not leaked, f"angzarr_client exports dispatch-engine names: {leaked}"
+    assert not leaked, f"angzarr exports dispatch-engine names: {leaked}"
 
 
 @then(
@@ -160,14 +160,14 @@ def _then_no_business_terms() -> None:
     ), "the scan must cover the component host"
     hits = {str(f): business_terms_in(f) for f in files}
     hits = {f: h for f, h in hits.items() if h}
-    assert not hits, f"business vocabulary in angzarr_client: {hits}"
+    assert not hits, f"business vocabulary in angzarr: {hits}"
 
 
 @then(
     "the component host serves only framework services and the services an application registers"
 )
 def _then_host_serves_framework_services() -> None:
-    from angzarr_client.host import FRAMEWORK_SERVICES
+    from angzarr.host import FRAMEWORK_SERVICES
 
     assert set(FRAMEWORK_SERVICES) == {
         "io.angzarr.component.v1.ComponentService",
@@ -180,10 +180,10 @@ def _then_host_serves_framework_services() -> None:
 
 @then(parsers.parse('the client exposes the "{predicate}" error predicate'))
 def _then_predicate_exposed(predicate: str) -> None:
-    angzarr_client = importlib.import_module("angzarr_client")
+    angzarr = importlib.import_module("angzarr")
     missing: list[str] = []
     for cls_name in _ERROR_CLASSES:
-        cls = getattr(angzarr_client, cls_name, None)
+        cls = getattr(angzarr, cls_name, None)
         if cls is None:
             missing.append(f"{cls_name} not exported")
             continue

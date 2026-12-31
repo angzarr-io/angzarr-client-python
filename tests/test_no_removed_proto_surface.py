@@ -5,9 +5,9 @@ from __future__ import annotations
 
 import pytest
 
-import angzarr_client
-from angzarr_client import _pb, builder, client, diagnostic, helpers, router, wrappers
-from angzarr_client.error_codes import codes
+import angzarr
+from angzarr import _pb, builder, client, diagnostic, helpers, router, wrappers
+from angzarr.error_codes import codes
 
 
 @pytest.mark.parametrize("cls", [wrappers.EventPage, wrappers.CommandPage])
@@ -38,8 +38,8 @@ def test_nothing_is_offered_that_no_service_answers(owner, name):
 )
 def test_the_root_offers_no_helper_for_what_no_message_carries(name):
     assert not hasattr(helpers, name)
-    assert not hasattr(angzarr_client, name)
-    assert name not in angzarr_client.__all__
+    assert not hasattr(angzarr, name)
+    assert name not in angzarr.__all__
 
 
 @pytest.mark.parametrize(

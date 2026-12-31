@@ -11,7 +11,7 @@ Reference implementation for the cross-language unified Router redesign. Sequent
 - **Multi-handler dispatch**: multiple instances may claim the same `(domain, type_url)`; all get called in registration order, outputs merged, sequence numbers increment across the merged stream.
 - **Mode enforcement**: all instances in one router must be the same kind; mixing raises `BuildError`.
 - **CloudEvents**: deleted from Python (Rust-only going forward).
-- **Scope of this phase**: `client-python/main/angzarr_client/` and its tests only. `examples-python` migration is a separate phase.
+- **Scope of this phase**: `client-python/main/angzarr/` and its tests only. `examples-python` migration is a separate phase.
 
 ## Target surface
 
@@ -49,7 +49,7 @@ ProjectorRouter           .dispatch(EventBook)         -> Projection
 ## File layout (end state)
 
 ```
-angzarr_client/
+angzarr/
   router/                                       NEW package
     __init__.py                                 re-exports
     builder.py                                  Router class

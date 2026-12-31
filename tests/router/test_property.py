@@ -10,7 +10,7 @@ off-by-one in the fold or a wrong threshold.
 
 import pytest
 
-from angzarr_client.router import Router
+from angzarr.router import Router
 
 from . import contract as fx
 from .gen import counter_pb2

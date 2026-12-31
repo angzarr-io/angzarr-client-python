@@ -3,8 +3,8 @@ says that it was entered (a line at the path given), and waits for good. What
 it has printed and logged by then is still in buffers.
 
 Run as ``python -m tests.router.child_stuck <how> <entered> <grace>`` from the
-repository root, ``<how>`` ``child`` (:func:`angzarr_client.child.run_child`)
-or ``run`` (:meth:`ComponentHost.run <angzarr_client.ComponentHost.run>`).
+repository root, ``<how>`` ``child`` (:func:`angzarr.child.run_child`)
+or ``run`` (:meth:`ComponentHost.run <angzarr.ComponentHost.run>`).
 """
 
 from __future__ import annotations
@@ -16,9 +16,9 @@ import sys
 import threading
 from pathlib import Path
 
-from angzarr_client import ComponentHost
-from angzarr_client.child import SOCKET_ENV, run_child
-from angzarr_client.router import ProjectorDispatch
+from angzarr import ComponentHost
+from angzarr.child import SOCKET_ENV, run_child
+from angzarr.router import ProjectorDispatch
 
 from .contract import TEST_PROGRAM_VERSION, described
 from .hand import INCREASED

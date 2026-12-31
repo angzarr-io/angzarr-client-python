@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 
-from angzarr_client.proto.io.angzarr.v1 import options_pb2
+from angzarr.proto.io.angzarr.v1 import options_pb2
 
 _FILE = "shop/v1/marked.proto"
 _Field = descriptor_pb2.FieldDescriptorProto

@@ -2,19 +2,19 @@
 
 Eliminates repeated validation boilerplate across aggregate handlers.
 
-A failing helper raises the router's :class:`~angzarr_client.router.Bug`
+A failing helper raises the router's :class:`~angzarr.router.Bug`
 under the helper's key and args: a command's business refusal is typed (one
-of its ``refuses`` messages, raised as :class:`~angzarr_client.router.Refused`;
+of its ``refuses`` messages, raised as :class:`~angzarr.router.Refused`;
 decisions 14.82 and 14.124), and an untyped key a handler raises of its own
 is a bug's cause. A precondition the command's own refusals do not name is
 therefore a bug. The status each helper names is logged only. (The client's
-:class:`~angzarr_client.errors.CommandRejectedError` is what a coordinator
+:class:`~angzarr.errors.CommandRejectedError` is what a coordinator
 client raises for a rejected command's response; escaping a handler, the
 router would answer it as a panic.)
 
 Audit finding #59 (structural error model). Errors carry a SCREAMING_SNAKE
-key (from ``angzarr_client.error_codes.codes``) and structured args (keyed
-by ``angzarr_client.error_codes.keys``), never text; the English is
+key (from ``angzarr.error_codes.codes``) and structured args (keyed
+by ``angzarr.error_codes.keys``), never text; the English is
 rendered from the catalog keyed by the code (decision 14.37). The
 structured ``info``-level log emitted alongside surfaces the same fields
 for observability.
@@ -68,7 +68,7 @@ def require_exists(exists: bool, context: str) -> None:
     explicit about what "exists" means. Mirrors Rust's
     ``validation.rs:41`` ``require_exists(exists: bool, context: &str)``.
 
-    Raises :class:`~angzarr_client.router.Bug` ``ENTITY_NOT_FOUND``,
+    Raises :class:`~angzarr.router.Bug` ``ENTITY_NOT_FOUND``,
     NOT_FOUND, with ``context`` — not retryable, since refetching events
     cannot change the outcome. For empty-string checks, use
     :func:`require_not_empty_str`.
@@ -89,7 +89,7 @@ def require_not_exists(exists: bool, context: str) -> None:
     Audit #60: takes a precomputed predicate boolean. Mirrors Rust's
     ``validation.rs:54`` ``require_not_exists(exists: bool, context: &str)``.
 
-    Raises :class:`~angzarr_client.router.Bug`
+    Raises :class:`~angzarr.router.Bug`
     ``ENTITY_ALREADY_EXISTS``, FAILED_PRECONDITION, with ``context``.
     """
     if exists:
@@ -105,7 +105,7 @@ def require_not_exists(exists: bool, context: str) -> None:
 def require_positive(value: _Numeric, field_name: str) -> None:
     """Require that a value is greater than zero.
 
-    Raises :class:`~angzarr_client.router.Bug` ``VALUE_NOT_POSITIVE``,
+    Raises :class:`~angzarr.router.Bug` ``VALUE_NOT_POSITIVE``,
     INVALID_ARGUMENT, with ``field``.
     """
     if value <= 0:
@@ -121,7 +121,7 @@ def require_positive(value: _Numeric, field_name: str) -> None:
 def require_non_negative(value: _Numeric, field_name: str) -> None:
     """Require that a value is zero or greater.
 
-    Raises :class:`~angzarr_client.router.Bug`
+    Raises :class:`~angzarr.router.Bug`
     ``VALUE_NOT_NON_NEGATIVE``, INVALID_ARGUMENT, with ``field``.
     """
     if value < 0:
@@ -137,7 +137,7 @@ def require_non_negative(value: _Numeric, field_name: str) -> None:
 def require_not_empty(items: Sequence[Any], field_name: str) -> None:
     """Require that a sequence has at least one element.
 
-    Raises :class:`~angzarr_client.router.Bug` ``COLLECTION_EMPTY``,
+    Raises :class:`~angzarr.router.Bug` ``COLLECTION_EMPTY``,
     INVALID_ARGUMENT, with ``field``.
     """
     if not items:
@@ -153,7 +153,7 @@ def require_not_empty(items: Sequence[Any], field_name: str) -> None:
 def require_not_empty_str(value: str, field_name: str) -> None:
     """Require that a string is not empty.
 
-    Raises :class:`~angzarr_client.router.Bug` ``VALUE_EMPTY``,
+    Raises :class:`~angzarr.router.Bug` ``VALUE_EMPTY``,
     INVALID_ARGUMENT, with ``field``.
     """
     if not value:
@@ -169,7 +169,7 @@ def require_not_empty_str(value: str, field_name: str) -> None:
 def require_status(actual: str, expected: str, context: str) -> None:
     """Require that the current status matches the expected value.
 
-    Raises :class:`~angzarr_client.router.Bug` ``STATUS_MISMATCH``,
+    Raises :class:`~angzarr.router.Bug` ``STATUS_MISMATCH``,
     FAILED_PRECONDITION, with ``context``.
     """
     if actual != expected:
@@ -185,7 +185,7 @@ def require_status(actual: str, expected: str, context: str) -> None:
 def require_status_not(actual: str, forbidden: str, context: str) -> None:
     """Require that the current status is NOT the forbidden value.
 
-    Raises :class:`~angzarr_client.router.Bug` ``STATUS_FORBIDDEN``,
+    Raises :class:`~angzarr.router.Bug` ``STATUS_FORBIDDEN``,
     FAILED_PRECONDITION, with ``context``.
     """
     if actual == forbidden:

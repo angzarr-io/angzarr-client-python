@@ -13,8 +13,8 @@ import pytest
 from google.protobuf.timestamp_pb2 import Timestamp
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from angzarr_client.client import CommandHandlerClient
-from angzarr_client.errors import ClientError, GRPCError
+from angzarr.client import CommandHandlerClient
+from angzarr.errors import ClientError, GRPCError
 
 from ._fakes import GenericCommand, TestBackend, order_type_url, route_endpoints
 

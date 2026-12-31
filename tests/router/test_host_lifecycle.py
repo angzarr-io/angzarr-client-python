@@ -28,21 +28,21 @@ import pytest
 import structlog
 from grpc_health.v1 import health_pb2
 
-from angzarr_client import ComponentHost, ConfigurationError
-from angzarr_client.host import (
+from angzarr import ComponentHost, ConfigurationError
+from angzarr.host import (
     COMMAND_HANDLER_SERVICE,
     COMPONENT_SERVICE,
     POLICY_SERVICE,
     _Dispatcher,
 )
-from angzarr_client.proto.io.angzarr.component.v1 import (
+from angzarr.proto.io.angzarr.component.v1 import (
     command_handler_pb2,
     policy_pb2,
     projector_pb2,
 )
-from angzarr_client.proto.io.angzarr.v1 import types_pb2
-from angzarr_client.readiness import LIVENESS_SERVICE, READINESS_SERVICE
-from angzarr_client.router import CodedError, GrpcCode, Router
+from angzarr.proto.io.angzarr.v1 import types_pb2
+from angzarr.readiness import LIVENESS_SERVICE, READINESS_SERVICE
+from angzarr.router import CodedError, GrpcCode, Router
 
 from . import contract as fx
 from .contract import TEST_PROGRAM_VERSION, described
@@ -552,7 +552,7 @@ def test_the_default_logger_is_the_host_modules_structlog_logger(
     channel = hosts(host)
     with pytest.raises(grpc.RpcError):
         fx.send(channel, _command())
-    assert names == [("angzarr_client.host",)]
+    assert names == [("angzarr.host",)]
     assert events == [{"event": "dispatch_failed", "error": "boom"}]
 
 

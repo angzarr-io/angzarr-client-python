@@ -1,11 +1,11 @@
-"""Unit tests for angzarr_client.identity."""
+"""Unit tests for angzarr.identity."""
 
 import uuid
 
 import pytest
 
-import angzarr_client as ac
-from angzarr_client import InvalidArgumentError, compute_root, to_proto_bytes
+import angzarr as ac
+from angzarr import InvalidArgumentError, compute_root, to_proto_bytes
 
 # types.proto, region derived_ids (decision 9.2).
 ANGZARR_ROOT_NAMESPACE = uuid.UUID("d4741b1a-52cd-43cf-add1-3dbb9615510b")

@@ -11,9 +11,9 @@ from dataclasses import dataclass, field
 import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from angzarr_client._pb import EventBook
-from angzarr_client.client import QueryClient
-from angzarr_client.errors import ClientError, GRPCError
+from angzarr._pb import EventBook
+from angzarr.client import QueryClient
+from angzarr.errors import ClientError, GRPCError
 
 from ._fakes import (
     TestBackend,

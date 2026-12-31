@@ -1,6 +1,6 @@
 """Step defs for parity/client/query_builder.feature.
 
-Calls the real `angzarr_client.builder.QueryBuilder` with a recording
+Calls the real `angzarr.builder.QueryBuilder` with a recording
 mock QueryClient.
 """
 
@@ -12,9 +12,9 @@ from uuid import UUID, uuid4
 import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from angzarr_client._pb import EventBook, Query
-from angzarr_client.builder import QueryBuilder
-from angzarr_client.errors import InvalidTimestampError
+from angzarr._pb import EventBook, Query
+from angzarr.builder import QueryBuilder
+from angzarr.errors import InvalidTimestampError
 
 scenarios("parity/client/query_builder.feature")
 

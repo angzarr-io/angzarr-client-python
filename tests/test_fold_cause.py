@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import pytest
 
-from angzarr_client.proto.io.angzarr.v1 import types_pb2
-from angzarr_client.router import (
+from angzarr.proto.io.angzarr.v1 import types_pb2
+from angzarr.router import (
     Bug,
     CodedError,
     GrpcCode,
@@ -25,7 +25,7 @@ from angzarr_client.router import (
     UnclassifiedError,
     pack,
 )
-from angzarr_client.router.errors import FOLD_FAILED, UNHANDLED_HANDLER_ERROR
+from angzarr.router.errors import FOLD_FAILED, UNHANDLED_HANDLER_ERROR
 from tests.router.gen import counter_pb2
 
 STATE_URL = pack(counter_pb2.CounterState()).type_url

@@ -5,35 +5,35 @@ from uuid import UUID as PyUUID
 import pytest
 from google.protobuf.message import DecodeError
 
-from angzarr_client._pb import (
+from angzarr._pb import (
     CommandBook as CommandBookProto,
 )
-from angzarr_client._pb import (
+from angzarr._pb import (
     CommandPage as CommandPageProto,
 )
-from angzarr_client._pb import (
+from angzarr._pb import (
     CommandResult as CommandResponseProto,
 )
-from angzarr_client._pb import (
+from angzarr._pb import (
     Cover as CoverProto,
 )
-from angzarr_client._pb import (
+from angzarr._pb import (
     EventBook as EventBookProto,
 )
-from angzarr_client._pb import (
+from angzarr._pb import (
     EventPage as EventPageProto,
 )
-from angzarr_client._pb import (
+from angzarr._pb import (
     Query as QueryProto,
 )
-from angzarr_client._pb import (
+from angzarr._pb import (
     Sequence as SequenceProto,
 )
-from angzarr_client.helpers import (
+from angzarr.helpers import (
     UNKNOWN_DOMAIN,
     uuid_to_proto,
 )
-from angzarr_client.wrappers import (
+from angzarr.wrappers import (
     CommandBook,
     CommandPage,
     CommandResult,
@@ -507,7 +507,7 @@ class TestCommandBookWAdditional:
 
     def test_cache_key_matches_sibling_wrappers(self) -> None:
         # Audit #75: parity with Cover/EventBook formula across all book wrappers.
-        from angzarr_client.wrappers import Cover
+        from angzarr.wrappers import Cover
 
         proto = CommandBookProto()
         proto.cover.aggregate = "orders"

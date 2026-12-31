@@ -19,8 +19,8 @@ from google.protobuf import any_pb2
 from google.rpc import error_details_pb2, status_pb2
 from grpc_health.v1 import health_pb2, health_pb2_grpc
 
-from angzarr_client import ComponentHost, ConfigurationError
-from angzarr_client.host import (
+from angzarr import ComponentHost, ConfigurationError
+from angzarr.host import (
     COMMAND_HANDLER_SERVICE,
     COMPONENT_SERVICE,
     POLICY_SERVICE,
@@ -28,14 +28,14 @@ from angzarr_client.host import (
     UPCASTER_SERVICE,
     grpc_status_code,
 )
-from angzarr_client.proto.io.angzarr.component.v1 import (
+from angzarr.proto.io.angzarr.component.v1 import (
     component_pb2,
     component_pb2_grpc,
     upcaster_pb2,
 )
-from angzarr_client.proto.io.angzarr.v1 import types_pb2
-from angzarr_client.readiness import LIVENESS_SERVICE, READINESS_SERVICE
-from angzarr_client.router import (
+from angzarr.proto.io.angzarr.v1 import types_pb2
+from angzarr.readiness import LIVENESS_SERVICE, READINESS_SERVICE
+from angzarr.router import (
     CodedError,
     GrpcCode,
     Router,
@@ -418,7 +418,7 @@ def test_an_unexpected_exception_is_unhandled_caused_by_a_panic(started):
 def test_the_host_puts_no_catalog_text_on_the_wire():
     # English is display-only (decision 14.37, ER-4): the host renders
     # nothing from a catalog.
-    import angzarr_client.host as host_module
+    import angzarr.host as host_module
 
     assert not hasattr(host_module, "render")
     assert not hasattr(host_module, "diagnostic")
@@ -646,8 +646,8 @@ def test_grpc_status_code_maps_numbers_and_defaults_to_internal():
 
 def test_the_client_offers_no_pass_through_upcaster():
     # Decision 14.39: a domain with no legacy shapes runs no sidecar at all.
-    import angzarr_client
-    import angzarr_client.host as host_module
+    import angzarr
+    import angzarr.host as host_module
 
-    assert not hasattr(angzarr_client, "PassThroughUpcaster")
+    assert not hasattr(angzarr, "PassThroughUpcaster")
     assert not hasattr(host_module, "PassThroughUpcaster")

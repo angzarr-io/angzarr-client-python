@@ -19,7 +19,7 @@ CLI := env_var_or_default("ANGZARR_CLI", TOP / ".tools" / "bin" / "angzarr")
 default:
     @just --list
 
-# Python types for the framework contract (angzarr_client/proto/,
+# Python types for the framework contract (angzarr/proto/,
 # gitignored), generated with grpcio-tools and with imports rerooted under
 # the package (scripts/proto_build.py; the wheel build runs the same code).
 proto:
@@ -217,7 +217,7 @@ archlint: proto
 
 # Run tests with coverage
 coverage: prepare
-    cd {{TOP}} && uv run --extra dev pytest tests/ --cov=angzarr_client --cov-report=term-missing
+    cd {{TOP}} && uv run --extra dev pytest tests/ --cov=angzarr --cov-report=term-missing
 
 # Build Sphinx HTML docs into docs/_build/html.
 docs:
@@ -493,7 +493,7 @@ publish: build
 # Remove build outputs and caches (generated protos, rendered code).
 clean:
     cd {{TOP}} && rm -rf dist/ build/ *.egg-info/ htmlcov/ mutants/ .pytest_cache \
-        .codegen-check tests/router/gen angzarr_client/proto/io angzarr_client/proto/sererr
+        .codegen-check tests/router/gen angzarr/proto/io angzarr/proto/sererr
 
 # Check formatting (ruff + black)
 fmt:

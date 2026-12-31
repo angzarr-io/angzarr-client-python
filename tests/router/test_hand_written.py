@@ -1,6 +1,6 @@
 """A projector and a policy written by hand: no
 generated code, only the router's dispatch tables, ordinary handler
-functions and :func:`angzarr_client.describe`, each hosted by a
+functions and :func:`angzarr.describe`, each hosted by a
 ComponentHost and called over gRPC as its coordinator would.
 
 Why it exists: a component written without the code generator must be as
@@ -13,13 +13,13 @@ from __future__ import annotations
 
 import pytest
 
-from angzarr_client import ComponentHost, describe
-from angzarr_client.proto.io.angzarr.component.v1 import (
+from angzarr import ComponentHost, describe
+from angzarr.proto.io.angzarr.component.v1 import (
     component_pb2,
     component_pb2_grpc,
 )
-from angzarr_client.proto.io.angzarr.v1 import types_pb2
-from angzarr_client.router import pack
+from angzarr.proto.io.angzarr.v1 import types_pb2
+from angzarr.router import pack
 
 from . import contract as fx
 from .gen import counter_pb2, order_pb2

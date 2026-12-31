@@ -27,7 +27,7 @@ here: the coordinator holds what it sends and takes to its own.
 
 An upcaster is its component's sidecar, a process of its own (decision
 14.39): a host given only an upcaster (an
-:class:`angzarr_client.router.UpcasterDispatch`) serves ``UpcasterService``
+:class:`angzarr.router.UpcasterDispatch`) serves ``UpcasterService``
 over its rules, ``ComponentService`` and health, and nothing else. Its
 Describe answers the descriptor's upcaster arm (decision 14.155;
 angzarr-project ``docs/design/upcasting.md`` §8), which the host builds
@@ -48,7 +48,7 @@ interrupt and a cancellation in a handler among them, UNAVAILABLE
 ``ANGZARR_REASON_UNHANDLED_HANDLER_ERROR`` with cause
 ``ANGZARR_REASON_HANDLER_PANICKED``; its text goes to the host's log only.
 
-Health is asked under two names and overall (:mod:`angzarr_client.readiness`),
+Health is asked under two names and overall (:mod:`angzarr.readiness`),
 all registered before the server serves. Readiness, the overall server and
 every served service report ``NOT_SERVING`` until the readiness supervisor has
 seen the server listening, and again once shutdown begins; in-flight calls then
@@ -361,7 +361,7 @@ class _RecordingHealth(health_aio.HealthServicer):
 class ComponentHost:
     """Serves the one component registered on a router over gRPC.
 
-    ``router`` defaults to a new :class:`angzarr_client.router.Router`, which
+    ``router`` defaults to a new :class:`angzarr.router.Router`, which
     the host then closes on :meth:`stop`. ``max_workers`` bounds concurrent
     dispatches (router dispatch blocks on handler code). ``program_version`` is the business binary's full build version
     (``__version__`` from the module ``versionator output emit python``
@@ -467,7 +467,7 @@ class ComponentHost:
         UpcasterService over the rules, ComponentService and health only.
         Describe answers the upcaster arm the host builds from the rules
         registered by the time it starts
-        (:meth:`~angzarr_client.router.UpcasterDispatch.descriptor`, under
+        (:meth:`~angzarr.router.UpcasterDispatch.descriptor`, under
         the host's ``program_version``; decision 14.155). Its component's
         coordinator calls it; a host given a component too refuses to start
         (``ANGZARR_REASON_UPCASTER_WITH_COMPONENT``)."""
@@ -503,7 +503,7 @@ class ComponentHost:
     def start(self, address: str | None = None) -> str:
         """Start serving and return the bound address. ``address`` defaults
         to the transport the environment selects
-        (:func:`angzarr_client.server.get_transport_config`); a TCP port of 0
+        (:func:`angzarr.server.get_transport_config`); a TCP port of 0
         binds a free port, reflected in the returned address."""
         if self._kind is not None and self._upcaster is not None:
             raise ConfigurationError(
@@ -548,7 +548,7 @@ class ComponentHost:
         seconds, then liveness ends, a Unix socket file is removed and an owned
         router is closed. A handler still running then is left behind on its
         thread, which Python waits for when it exits: :meth:`run` and
-        :func:`~angzarr_client.child.run_child` end the process themselves.
+        :func:`~angzarr.child.run_child` end the process themselves.
         Idempotent."""
         if self._stopped.is_set():
             return

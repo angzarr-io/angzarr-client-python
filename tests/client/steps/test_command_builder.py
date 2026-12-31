@@ -1,6 +1,6 @@
 """Step defs for parity/client/command_builder.feature.
 
-Every scenario drives the real :class:`angzarr_client.builder.CommandBuilder`
+Every scenario drives the real :class:`angzarr.builder.CommandBuilder`
 obtained from a real :class:`CommandHandlerClient` (``command`` /
 ``command_new``) whose gRPC stub is a :class:`RecordingStub`. Steps record
 only what the scenario sets into a recipe; the builder is then run with
@@ -17,19 +17,19 @@ from google.protobuf.message import Message
 from google.protobuf.wrappers_pb2 import StringValue
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from angzarr_client._pb import (
+from angzarr._pb import (
     CommandBook,
     CommandResult,
     Cover,
     EventBook,
     ReferenceBook,
 )
-from angzarr_client.builder import CommandBuilder
-from angzarr_client.client import CommandHandlerClient
-from angzarr_client.error_codes import codes
-from angzarr_client.errors import ClientError
-from angzarr_client.helpers import full_type_url, uuid_to_proto
-from angzarr_client.proto.io.angzarr.transport.distributed.v1 import (
+from angzarr.builder import CommandBuilder
+from angzarr.client import CommandHandlerClient
+from angzarr.error_codes import codes
+from angzarr.errors import ClientError
+from angzarr.helpers import full_type_url, uuid_to_proto
+from angzarr.proto.io.angzarr.transport.distributed.v1 import (
     command_handler_pb2 as coordinator_pb2,
 )
 from tests.fixtures import CreateOrder

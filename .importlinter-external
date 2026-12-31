@@ -1,6 +1,6 @@
 # Contracts on third-party imports, checked by import-linter (`just archlint`).
 #
-# The generated protos under angzarr_client/proto/io and /sererr are implicit
+# The generated protos under angzarr/proto/io and /sererr are implicit
 # namespace packages, which the import graph does not descend into; with
 # external packages enabled, imports of them would surface as imports of the
 # package root. These contracts therefore check direct imports only; the
@@ -8,7 +8,7 @@
 
 [importlinter]
 root_packages =
-    angzarr_client
+    angzarr
     tests
 include_external_packages = True
 
@@ -17,7 +17,7 @@ name = Router binding is transport-free (no gRPC, no logging framework)
 type = forbidden
 allow_indirect_imports = True
 source_modules =
-    angzarr_client.router
+    angzarr.router
 forbidden_modules =
     grpc
     grpc_health
@@ -28,7 +28,7 @@ name = Package imports no codegen/build tooling or test framework
 type = forbidden
 allow_indirect_imports = True
 source_modules =
-    angzarr_client
+    angzarr
 forbidden_modules =
     grpc_tools
     hatchling

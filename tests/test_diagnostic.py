@@ -1,4 +1,4 @@
-"""angzarr_client.diagnostic: an error's text and its English (decisions
+"""angzarr.diagnostic: an error's text and its English (decisions
 14.37, 14.60), and the catalogs it renders from."""
 
 from __future__ import annotations
@@ -7,23 +7,23 @@ import re
 
 import pytest
 
-from angzarr_client import diagnostic
-from angzarr_client.error_codes import codes
-from angzarr_client.proto.io.angzarr.transport.distributed.v1 import (
+from angzarr import diagnostic
+from angzarr.error_codes import codes
+from angzarr.proto.io.angzarr.transport.distributed.v1 import (
     reason_args as distributed_args,
 )
-from angzarr_client.proto.io.angzarr.transport.distributed.v1 import (
+from angzarr.proto.io.angzarr.transport.distributed.v1 import (
     reasons_pb2 as distributed_reasons,
 )
-from angzarr_client.proto.io.angzarr.transport.embedded.v1 import (
+from angzarr.proto.io.angzarr.transport.embedded.v1 import (
     reason_args as embedded_args,
 )
-from angzarr_client.proto.io.angzarr.transport.embedded.v1 import (
+from angzarr.proto.io.angzarr.transport.embedded.v1 import (
     reasons_pb2 as embedded_reasons,
 )
-from angzarr_client.proto.io.angzarr.v1 import reason_args, reasons_pb2
-from angzarr_client.router import GrpcCode
-from angzarr_client.router import errors as router_errors
+from angzarr.proto.io.angzarr.v1 import reason_args, reasons_pb2
+from angzarr.router import GrpcCode
+from angzarr.router import errors as router_errors
 
 _VARIABLE = re.compile(r"\$([A-Za-z][A-Za-z0-9_-]*)")
 

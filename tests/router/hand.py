@@ -5,7 +5,7 @@ tests/router/child_hand.py runs them as child processes)."""
 
 from __future__ import annotations
 
-from angzarr_client.router import (
+from angzarr.router import (
     PolicyDispatch,
     ProjectorDispatch,
     command,

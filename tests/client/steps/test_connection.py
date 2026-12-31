@@ -32,7 +32,7 @@ import grpc
 import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from angzarr_client._pb import (
+from angzarr._pb import (
     CommandBook,
     CommandPage,
     Cover,
@@ -40,13 +40,13 @@ from angzarr_client._pb import (
     EventQueryServiceStub,
     Query,
 )
-from angzarr_client.client import (
+from angzarr.client import (
     CommandHandlerClient,
     DomainClient,
     QueryClient,
 )
-from angzarr_client.errors import GRPCError
-from angzarr_client.helpers import uuid_to_proto
+from angzarr.errors import GRPCError
+from angzarr.helpers import uuid_to_proto
 
 from ._grpc_backend import (
     HTTP2_PREFACE,
@@ -474,7 +474,7 @@ def _connect_params() -> list[str]:
 @when(parsers.parse("I connect with timeout of {seconds:d} seconds"))
 def _when_connect_with_timeout(state: _World, seconds: int) -> None:
     raise AssertionError(
-        "angzarr_client has no connect-timeout option: QueryClient.connect / "
+        "angzarr has no connect-timeout option: QueryClient.connect / "
         f"CommandHandlerClient.connect take {_connect_params()} and _create_channel "
         "passes no channel options; deadlines exist only per RPC "
         f"(requested {seconds}s)"
@@ -499,7 +499,7 @@ def _when_connect_with_keepalive(state: _World) -> None:
 @then("the connection should send keep-alive probes")
 def _then_connection_sends_keepalive(state: _World) -> None:
     raise AssertionError(
-        "angzarr_client has no keep-alive option: connect takes "
+        "angzarr has no keep-alive option: connect takes "
         f"{_connect_params()} and _create_channel sets no grpc.keepalive_* channel "
         "options, so no HTTP/2 keep-alive PINGs are configured"
     )

@@ -14,9 +14,9 @@ and google.rpc / google.api come from googleapis-common-protos.
 
     fixup_gen_imports.py <gen dir> <from>=<to> [<from>=<to> ...]
 
-e.g. ``fixup_gen_imports.py angzarr_client/proto io=angzarr_client.proto.io``
+e.g. ``fixup_gen_imports.py angzarr/proto io=angzarr.proto.io``
 rewrites ``from io.angzarr.v1 import x`` to
-``from angzarr_client.proto.io.angzarr.v1 import x``.
+``from angzarr.proto.io.angzarr.v1 import x``.
 """
 
 from __future__ import annotations

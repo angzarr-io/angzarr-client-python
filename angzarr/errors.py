@@ -4,14 +4,14 @@ Audit finding #59 (structural error model), decision 14.37 ("no
 constructor takes text"). Every error carries:
 
 - a stable ``code`` (``SCREAMING_SNAKE``): a framework reason key, or one of
-  this package's own (:mod:`angzarr_client.error_codes.codes`);
+  this package's own (:mod:`angzarr.error_codes.codes`);
 - structured ``details``: runtime context (a field name, a type URL, a
   domain) by name.
 
 No error is given English. ``str()`` of an error is its code then its
-details (:func:`angzarr_client.diagnostic.display`); its ``message`` is the
+details (:func:`angzarr.diagnostic.display`); its ``message`` is the
 English rendered from a catalog keyed by the code
-(:func:`angzarr_client.diagnostic.render`): the spec's for a framework
+(:func:`angzarr.diagnostic.render`): the spec's for a framework
 key, this package's own for its codes.
 """
 
@@ -293,7 +293,7 @@ class CommandRejectedError(ClientError):
     ):
         super().__init__(code, details=details)
         self.status_code = status_code
-        # ``cover`` is an ``angzarr_client.proto.angzarr.types_pb2.Cover``
+        # ``cover`` is an ``angzarr.proto.angzarr.types_pb2.Cover``
         # when populated. Typed as ``Any`` here to avoid a circular import
         # of the generated proto module from this base errors module.
         self.cover = cover
@@ -307,9 +307,9 @@ class CommandRejectedError(ClientError):
 
         Args:
             code: SCREAMING_SNAKE stable identifier (use a constant from
-                ``angzarr_client.error_codes.codes``).
+                ``angzarr.error_codes.codes``).
             details: Structured runtime context — keys should be from
-                ``angzarr_client.error_codes.keys``.
+                ``angzarr.error_codes.keys``.
         """
         return CommandRejectedError(code, details=details)
 

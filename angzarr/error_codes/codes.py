@@ -2,7 +2,7 @@
 every error this client constructs.
 
 Each local code's English is this package's catalog,
-``angzarr_client/locales/en-US/angzarr-client.ftl``. The component host's
+``angzarr/locales/en-US/angzarr.ftl``. The component host's
 codes are framework reason keys, each named by the generated reason enum
 value it is, its English the spec's catalog (decision 14.60).
 """
@@ -71,7 +71,7 @@ ANGZARR_REASON_DUPLICATE_COMPONENT = AngzarrReason.Name(
     AngzarrReason.ANGZARR_REASON_DUPLICATE_COMPONENT
 )
 
-# Child process (angzarr_client.child; docs/design/child-protocol.md §1): a
+# Child process (angzarr.child; docs/design/child-protocol.md §1): a
 # child given no socket path (details: input, the variable it reads), or
 # one that is not UTF-8 (details: input, the path's bytes in hex), serves
 # nothing.
@@ -82,7 +82,7 @@ CHILD_SOCKET_NOT_UTF8 = "CHILD_SOCKET_NOT_UTF8"
 HOST_SERVICE_UNNAMED = "HOST_SERVICE_UNNAMED"
 HOST_ALREADY_STARTED = "HOST_ALREADY_STARTED"
 
-# The router (angzarr_client.router.errors): what the spec gives no key for.
+# The router (angzarr.router.errors): what the spec gives no key for.
 # A policy or a projector with no answer for a stream's delete or end
 # (details: event_type), an input naming an edition (details: edition), a call
 # whose parts are missing or out of place, and an author's function that is

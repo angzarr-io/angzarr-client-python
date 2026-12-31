@@ -8,7 +8,7 @@ its own delivery's history, never another thread's.
 
 from concurrent.futures import ThreadPoolExecutor
 
-from angzarr_client.router import AggregateDispatch, Emit, Rebuilder, Router
+from angzarr.router import AggregateDispatch, Emit, Rebuilder, Router
 
 from . import contract as fx
 from .gen import counter_pb2

@@ -56,8 +56,8 @@ uv.lock
 
 
 # Generated proto code (`just proto`)
-angzarr_client/proto/io/
-angzarr_client/proto/sererr/
+angzarr/proto/io/
+angzarr/proto/sererr/
 
 # angzarr CLI installed by `just cli`.
 .tools/

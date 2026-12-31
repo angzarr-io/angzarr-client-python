@@ -13,8 +13,8 @@ from __future__ import annotations
 
 import pytest
 
-from angzarr_client.proto.io.angzarr.v1 import reason_args, types_pb2
-from angzarr_client.router import (
+from angzarr.proto.io.angzarr.v1 import reason_args, types_pb2
+from angzarr.router import (
     Bug,
     CodedError,
     PolicyDispatch,
@@ -24,7 +24,7 @@ from angzarr_client.router import (
     fact,
     pack,
 )
-from angzarr_client.router.errors import NO_REFUSAL_HANDLER, UNHANDLED_HANDLER_ERROR
+from angzarr.router.errors import NO_REFUSAL_HANDLER, UNHANDLED_HANDLER_ERROR
 from tests.router import contract as fx
 from tests.router.gen import order_pb2
 

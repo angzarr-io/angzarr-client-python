@@ -14,9 +14,9 @@ import base64
 import pytest
 from google.rpc import error_details_pb2
 
-from angzarr_client._status_fit import HEADERS, OTHERS, fitted, shortened
-from angzarr_client.proto.io.angzarr.v1 import types_pb2
-from angzarr_client.router import CodedError, GrpcCode
+from angzarr._status_fit import HEADERS, OTHERS, fitted, shortened
+from angzarr.proto.io.angzarr.v1 import types_pb2
+from angzarr.router import CodedError, GrpcCode
 
 KEY = "LEDGER_WRITE_FAILED"
 

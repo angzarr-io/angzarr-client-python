@@ -12,13 +12,13 @@ import uuid
 
 import pytest
 
-from angzarr_client import (
+from angzarr import (
     CommandHandlerClient,
     InvalidArgumentError,
 )
-from angzarr_client._ids import FACT_CORRELATION_NAMESPACE, marked_fact_id
-from angzarr_client.helpers import uuid_to_proto
-from angzarr_client.proto.io.angzarr.v1 import types_pb2
+from angzarr._ids import FACT_CORRELATION_NAMESPACE, marked_fact_id
+from angzarr.helpers import uuid_to_proto
+from angzarr.proto.io.angzarr.v1 import types_pb2
 
 from .marked import RecordPriceSeen, RecordShipmentDispatch
 

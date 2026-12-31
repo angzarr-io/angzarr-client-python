@@ -6,7 +6,7 @@ from __future__ import annotations
 import grpc
 import pytest
 
-from angzarr_client import (
+from angzarr import (
     ClientError,
     CommandRejectedError,
     GRPCError,

@@ -1,23 +1,23 @@
 """Angzarr for Python.
 
-- ``angzarr_client.router``: the router, native Python, that dispatches to a
+- ``angzarr.router``: the router, native Python, that dispatches to a
   component's business code; ``angzarr codegen python`` renders this
   repository's codegen/ templates against it. ``UnclassifiedError``, the
   error business code raises for a failure it does not classify, is also
   here at the top level (decision 14.42).
 - ``ComponentHost`` hosts one component; ``describe`` builds a hand-written
   component's ``ComponentDescriptor`` from its dispatch table
-  (``angzarr_client.descriptor``).
+  (``angzarr.descriptor``).
 - The coordinator clients (``CommandHandlerClient``, ``QueryClient``,
   ``DomainClient``) and their builders.
-- ``angzarr_client.testing``: test helpers, imported from that module
+- ``angzarr.testing``: test helpers, imported from that module
   explicitly (they are not part of this top-level surface).
 """
 
 from ._metadata import installed_version as _installed_version
 
 # The version of the distribution that installed this package, found from
-# the package's own name (angzarr_client._metadata).
+# the package's own name (angzarr._metadata).
 __version__ = _installed_version(__package__)
 del _installed_version
 

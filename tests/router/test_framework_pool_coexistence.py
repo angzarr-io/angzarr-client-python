@@ -26,7 +26,7 @@ from pathlib import Path
 import pytest
 from google.protobuf import descriptor_pb2, descriptor_pool
 
-from angzarr_client.proto.io.angzarr.component.v1 import (
+from angzarr.proto.io.angzarr.component.v1 import (
     command_handler_pb2,
     component_pb2,
     policy_pb2,
@@ -34,12 +34,12 @@ from angzarr_client.proto.io.angzarr.component.v1 import (
     reactor_pb2,
     upcaster_pb2,
 )
-from angzarr_client.proto.io.angzarr.v1 import (
+from angzarr.proto.io.angzarr.v1 import (
     options_pb2,
     reasons_pb2,
     types_pb2,
 )
-from angzarr_client.proto.sererr.v1 import sererr_pb2
+from angzarr.proto.sererr.v1 import sererr_pb2
 
 # The string/bool FileOptions a generator can rewrite. The contract DECLARES
 # some of these natively, so "must be empty" is wrong. The invariant: the

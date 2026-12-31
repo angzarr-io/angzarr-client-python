@@ -1,6 +1,6 @@
 """Step defs for parity/client/event_decoding.feature.
 
-Calls the real `angzarr_client.helpers` decoding functions
+Calls the real `angzarr.helpers` decoding functions
 (`decode_event`, `try_unpack`, `type_matches`, `type_url_matches`,
 `full_type_url_for`) on real `EventPage` + `Any` proto messages, and the
 router's projector for what business code is handed.
@@ -24,13 +24,13 @@ from google.protobuf.timestamp_pb2 import Timestamp
 from google.protobuf.wrappers_pb2 import StringValue
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from angzarr_client._pb import (
+from angzarr._pb import (
     CommandResult,
     Cover,
     EventPage,
     Sequence,
 )
-from angzarr_client.helpers import (
+from angzarr.helpers import (
     decode_event,
     events_from_response,
     full_type_url_for,
@@ -38,8 +38,8 @@ from angzarr_client.helpers import (
     type_name_from_url,
     unpack,
 )
-from angzarr_client.proto.io.angzarr.v1 import types_pb2
-from angzarr_client.router import EventCall, ProjectorDispatch
+from angzarr.proto.io.angzarr.v1 import types_pb2
+from angzarr.router import EventCall, ProjectorDispatch
 
 scenarios("parity/client/event_decoding.feature")
 
@@ -152,7 +152,7 @@ def _given_event_then_meta(state: _State) -> None:
 
 def pack_order_created() -> ProtoAny:
     """An ``orders.OrderCreated`` event, packed."""
-    from angzarr_client.router import pack
+    from angzarr.router import pack
 
     return pack(_message_class("orders", "OrderCreated")())
 
@@ -318,7 +318,7 @@ def _message_class(package: str, name: str):
 
 @when(parsers.parse('I pack an {name} event from package "{package}"'))
 def _when_pack(state: _State, name: str, package: str) -> None:
-    from angzarr_client.router import pack
+    from angzarr.router import pack
 
     page = EventPage()
     page.event.CopyFrom(pack(_message_class(package, name)()))

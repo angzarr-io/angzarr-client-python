@@ -1,1 +1,1 @@
-"""Tests for angzarr_client."""
+"""Tests for angzarr."""

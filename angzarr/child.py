@@ -3,7 +3,7 @@
 angzarr-embedded (the Rust runtime that runs inside an application) launches
 a business process written in Python as a child process and talks to it
 over gRPC on a Unix socket. The child is an ordinary
-:class:`~angzarr_client.host.ComponentHost`; :func:`run_child` adds the
+:class:`~angzarr.host.ComponentHost`; :func:`run_child` adds the
 launch contract, angzarr-project's ``docs/design/child-protocol.md``
 (decisions 14.59, 14.62, 14.63 and 14.80),
 the same for every language:
@@ -11,13 +11,13 @@ the same for every language:
 - The socket path is ``socket_path`` when given, else the ``ANGZARR_SOCKET``
   environment variable, made absolute: the host chose it, and the child
   names it back nowhere. A child given neither, or a path that is not UTF-8,
-  binds nothing and fails to start (:class:`~angzarr_client.host.
+  binds nothing and fails to start (:class:`~angzarr.host.
   ConfigurationError`, ``CHILD_SOCKET_UNSET`` or ``CHILD_SOCKET_NOT_UTF8``).
 - Readiness is health: the host asks ``grpc.health.v1`` on the path for
   ``angzarr-readiness`` until it answers SERVING, then calls
   ``ComponentService.Describe`` and the component's kind service. The host
   registers that name, ``angzarr-liveness`` and the overall ``""`` before it
-  serves (:mod:`angzarr_client.readiness`).
+  serves (:mod:`angzarr.readiness`).
 - Stdout carries no protocol: logs and any stray ``print`` go to stderr,
   because :func:`run_child` points file descriptor 1 at stderr before it
   starts the host.
@@ -26,7 +26,7 @@ the same for every language:
   anything given on stdin. It then reports itself not ready, stops the host
   gracefully, removes the socket file and returns. When a handler outlives
   the grace it does not return, but ends the process with status 0, its logs
-  and prints written out (:meth:`~angzarr_client.host.ComponentHost.run`).
+  and prints written out (:meth:`~angzarr.host.ComponentHost.run`).
 """
 
 from __future__ import annotations

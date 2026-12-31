@@ -1,5 +1,5 @@
 """Example and business vocabulary that must never appear in the
-angzarr_client package (parity C-0496): the package is generic framework code;
+angzarr package (parity C-0496): the package is generic framework code;
 application types, services and domains belong to applications."""
 
 from __future__ import annotations
@@ -7,7 +7,7 @@ from __future__ import annotations
 import pathlib
 import re
 
-PACKAGE = pathlib.Path(__file__).resolve().parents[1] / "angzarr_client"
+PACKAGE = pathlib.Path(__file__).resolve().parents[1] / "angzarr"
 
 # Words that never name a framework concept: flagged anywhere, as a word or
 # as part of an identifier.

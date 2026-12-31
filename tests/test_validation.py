@@ -1,7 +1,7 @@
 """Tests for validation helpers.
 
 Audit finding #59: a failing validator raises the router's Bug caused by a
-stable codes (from ``angzarr_client.error_codes.codes``), English rendered
+stable codes (from ``angzarr.error_codes.codes``), English rendered
 from the catalog by the code, and structured args (keyed by ``keys``). Tests
 assert against those constants rather than against substring patterns.
 """
@@ -12,11 +12,11 @@ from typing import NamedTuple
 
 import pytest
 
-from angzarr_client.diagnostic import render
-from angzarr_client.error_codes import codes, keys
-from angzarr_client.router import Bug, GrpcCode
-from angzarr_client.router.errors import UNHANDLED_HANDLER_ERROR
-from angzarr_client.validation import (
+from angzarr.diagnostic import render
+from angzarr.error_codes import codes, keys
+from angzarr.router import Bug, GrpcCode
+from angzarr.router.errors import UNHANDLED_HANDLER_ERROR
+from angzarr.validation import (
     require_exists,
     require_non_negative,
     require_not_empty,
@@ -206,12 +206,12 @@ class TestStructuredLogging:
 
     def test_require_positive_logs_structured_fields(self, caplog):
         with (
-            caplog.at_level(logging.INFO, logger="angzarr_client.validation"),
+            caplog.at_level(logging.INFO, logger="angzarr.validation"),
             pytest.raises(Bug),
         ):
             require_positive(0, "amount")
 
-        records = [r for r in caplog.records if r.name == "angzarr_client.validation"]
+        records = [r for r in caplog.records if r.name == "angzarr.validation"]
         assert len(records) == 1
         rec = records[0]
         assert rec.field == "amount"
@@ -221,12 +221,12 @@ class TestStructuredLogging:
 
     def test_require_non_negative_logs_structured_fields(self, caplog):
         with (
-            caplog.at_level(logging.INFO, logger="angzarr_client.validation"),
+            caplog.at_level(logging.INFO, logger="angzarr.validation"),
             pytest.raises(Bug),
         ):
             require_non_negative(-1, "balance")
 
-        records = [r for r in caplog.records if r.name == "angzarr_client.validation"]
+        records = [r for r in caplog.records if r.name == "angzarr.validation"]
         assert len(records) == 1
         assert records[0].field == "balance"
         assert records[0].predicate == "non_negative"
@@ -234,12 +234,12 @@ class TestStructuredLogging:
 
     def test_require_not_empty_logs_structured_fields(self, caplog):
         with (
-            caplog.at_level(logging.INFO, logger="angzarr_client.validation"),
+            caplog.at_level(logging.INFO, logger="angzarr.validation"),
             pytest.raises(Bug),
         ):
             require_not_empty([], "items")
 
-        records = [r for r in caplog.records if r.name == "angzarr_client.validation"]
+        records = [r for r in caplog.records if r.name == "angzarr.validation"]
         assert len(records) == 1
         assert records[0].field == "items"
         assert records[0].predicate == "not_empty"
@@ -247,23 +247,23 @@ class TestStructuredLogging:
 
     def test_require_exists_logs_not_found(self, caplog):
         with (
-            caplog.at_level(logging.INFO, logger="angzarr_client.validation"),
+            caplog.at_level(logging.INFO, logger="angzarr.validation"),
             pytest.raises(Bug),
         ):
             require_exists(False, "entity")
 
-        records = [r for r in caplog.records if r.name == "angzarr_client.validation"]
+        records = [r for r in caplog.records if r.name == "angzarr.validation"]
         assert len(records) == 1
         assert records[0].status_code == "NOT_FOUND"
         assert records[0].predicate == "exists"
 
     def test_passing_validation_emits_no_log(self, caplog):
-        with caplog.at_level(logging.INFO, logger="angzarr_client.validation"):
+        with caplog.at_level(logging.INFO, logger="angzarr.validation"):
             require_positive(5, "amount")
             require_non_negative(0, "balance")
             require_not_empty([1], "items")
 
-        records = [r for r in caplog.records if r.name == "angzarr_client.validation"]
+        records = [r for r in caplog.records if r.name == "angzarr.validation"]
         assert records == []
 
 
@@ -385,12 +385,12 @@ class TestRejectionContract:
     @pytest.mark.parametrize("rejection", _REJECTIONS, ids=_REJECTION_IDS)
     def test_structured_log_record(self, caplog, rejection):
         with (
-            caplog.at_level(logging.INFO, logger="angzarr_client.validation"),
+            caplog.at_level(logging.INFO, logger="angzarr.validation"),
             pytest.raises(Bug),
         ):
             rejection.call()
 
-        records = [r for r in caplog.records if r.name == "angzarr_client.validation"]
+        records = [r for r in caplog.records if r.name == "angzarr.validation"]
         assert len(records) == 1
         rec = records[0]
         assert rec.levelno == logging.INFO

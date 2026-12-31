@@ -1,8 +1,8 @@
-# English for angzarr-client's own codes (angzarr_client.error_codes.codes):
+# English for angzarr's own codes (angzarr.error_codes.codes):
 # each id is a code, its variables the code's details. A framework reason
 # key's English is the spec's catalog (reasons.en-US.ftl, shipped with the
 # generated protos; decision 14.60), never here. Rendered by
-# angzarr_client.diagnostic.render where an error is shown; nothing on the
+# angzarr.diagnostic.render where an error is shown; nothing on the
 # wire uses it (decision 14.37).
 
 ## Validation

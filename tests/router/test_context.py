@@ -15,7 +15,7 @@ import re
 import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from angzarr_client.router import CodedError, GrpcCode
+from angzarr.router import CodedError, GrpcCode
 
 from . import contract as fx
 from .gen import counter_pb2

@@ -19,13 +19,13 @@ import uuid
 import grpc
 import pytest
 
-from angzarr_client import CommandHandlerClient, DomainClient, GRPCError, QueryClient
-from angzarr_client.helpers import uuid_to_proto
-from angzarr_client.proto.io.angzarr.transport.distributed.v1 import (
+from angzarr import CommandHandlerClient, DomainClient, GRPCError, QueryClient
+from angzarr.helpers import uuid_to_proto
+from angzarr.proto.io.angzarr.transport.distributed.v1 import (
     command_handler_pb2,
     query_pb2,
 )
-from angzarr_client.proto.io.angzarr.v1 import types_pb2
+from angzarr.proto.io.angzarr.v1 import types_pb2
 
 _FLOW = uuid.UUID("0190a0b0-0000-7000-8000-000000000002")
 

@@ -2,7 +2,7 @@
 
 from unittest.mock import Mock
 
-from angzarr_client.builder import QueryBuilder
+from angzarr.builder import QueryBuilder
 
 
 def test_a_query_without_a_root_leaves_it_and_the_selection_unset() -> None:

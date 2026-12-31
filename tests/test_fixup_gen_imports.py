@@ -32,17 +32,17 @@ def test_longest_prefix_wins_and_google_is_untouched(tmp_path):
     changed = fixup_gen_imports.fixup(
         tmp_path,
         {
-            "io.angzarr.v1": "angzarr_client.proto.io.angzarr.v1",
+            "io.angzarr.v1": "angzarr.proto.io.angzarr.v1",
             "io.angzarr.examples": "gen.io.angzarr.examples",
-            "sererr": "angzarr_client.proto.sererr",
+            "sererr": "angzarr.proto.sererr",
         },
     )
     assert changed == 1
     assert pb2.read_text() == (
         "from google.protobuf import any_pb2 as a\n"
-        "from angzarr_client.proto.io.angzarr.v1 import types_pb2 as t\n"
+        "from angzarr.proto.io.angzarr.v1 import types_pb2 as t\n"
         "from gen.io.angzarr.examples.v1 import cards_pb2 as c\n"
-        "import angzarr_client.proto.sererr.v1.sererr_pb2\n"
+        "import angzarr.proto.sererr.v1.sererr_pb2\n"
     )
 
 

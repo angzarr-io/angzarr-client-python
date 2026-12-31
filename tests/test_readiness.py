@@ -12,7 +12,7 @@ import asyncio
 
 from grpc_health.v1 import health_pb2
 
-from angzarr_client.readiness import (
+from angzarr.readiness import (
     DEFAULT_PROBE_INTERVAL,
     DEFAULT_PROBE_TIMEOUT,
     Probe,

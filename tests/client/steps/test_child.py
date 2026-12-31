@@ -1,7 +1,7 @@
 """Step defs for parity/client/child.feature: the child-process launch
 protocol (docs/design/child-protocol.md in angzarr-project, decisions 14.59
 and 14.62 as amended by 14.80: no handshake line) against this package's
-child shim, :func:`angzarr_client.child.run_child`.
+child shim, :func:`angzarr.child.run_child`.
 
 The child is tests/client/child_order.py, launched as a host launches it:
 stdin and stdout piped, stderr captured, the socket named in
@@ -28,8 +28,8 @@ from google.protobuf import wrappers_pb2
 from grpc_health.v1 import health_pb2, health_pb2_grpc
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from angzarr_client.child import SOCKET_ENV
-from angzarr_client.proto.io.angzarr.component.v1 import (
+from angzarr.child import SOCKET_ENV
+from angzarr.proto.io.angzarr.component.v1 import (
     command_handler_pb2_grpc,
     component_pb2,
     component_pb2_grpc,

@@ -46,7 +46,7 @@ def test_generated_protos_import_under_the_package(tmp_path):
     text = (
         tmp_path / "proto" / "io/angzarr/component/v1/command_handler_pb2.py"
     ).read_text()
-    assert "from angzarr_client.proto.io.angzarr.v1 import types_pb2" in text
+    assert "from angzarr.proto.io.angzarr.v1 import types_pb2" in text
     assert re.search(r"^from io\.", text, re.MULTILINE) is None
 
 
@@ -59,7 +59,7 @@ def test_fixture_messages_import_the_framework_from_the_package(tmp_path):
         "order_pb2.py",
     }
     text = (tmp_path / "gen" / "counter_pb2.py").read_text()
-    assert "from angzarr_client.proto.io.angzarr.v1 import options_pb2" in text
+    assert "from angzarr.proto.io.angzarr.v1 import options_pb2" in text
 
 
 def test_a_failing_protoc_is_reported(monkeypatch, tmp_path):
@@ -105,7 +105,7 @@ def test_the_reason_args_and_the_catalog_are_generated_beside_the_reasons(tmp_pa
 def test_a_live_key_without_its_option_fails_the_build():
     from google.protobuf import descriptor_pb2
 
-    from angzarr_client.proto.io.angzarr.v1 import reasons_pb2
+    from angzarr.proto.io.angzarr.v1 import reasons_pb2
 
     file = descriptor_pb2.FileDescriptorProto(name="io/angzarr/v1/reasons.proto")
     enum = file.enum_type.add(name="AngzarrReason")
@@ -164,7 +164,7 @@ def test_a_live_key_without_its_surface_fails_the_build():
     # readiness); one naming none cannot be generated.
     from google.protobuf import descriptor_pb2
 
-    from angzarr_client.proto.io.angzarr.v1 import reasons_pb2
+    from angzarr.proto.io.angzarr.v1 import reasons_pb2
 
     file = descriptor_pb2.FileDescriptorProto(name="io/angzarr/v1/reasons.proto")
     enum = file.enum_type.add(name="AngzarrReason")
@@ -182,7 +182,7 @@ def test_the_upcaster_kind_and_its_descriptor_arm_are_generated():
     # answers Describe with the descriptor's upcaster arm, its component and
     # each rule's from and to types. Without them the host has nothing to
     # describe an upcaster with.
-    from angzarr_client.proto.io.angzarr.v1 import types_pb2
+    from angzarr.proto.io.angzarr.v1 import types_pb2
 
     assert types_pb2.ComponentKind.Name(4) == "COMPONENT_KIND_UPCASTER"
     descriptor = types_pb2.ComponentDescriptor(

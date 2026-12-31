@@ -12,10 +12,10 @@ from __future__ import annotations
 import pytest
 from google.protobuf import any_pb2
 
-from angzarr_client import describe
-from angzarr_client.proto.io.angzarr.component.v1 import upcaster_pb2 as cpb
-from angzarr_client.proto.io.angzarr.v1 import types_pb2
-from angzarr_client.router import (
+from angzarr import describe
+from angzarr.proto.io.angzarr.component.v1 import upcaster_pb2 as cpb
+from angzarr.proto.io.angzarr.v1 import types_pb2
+from angzarr.router import (
     CodedError,
     GrpcCode,
     UnclassifiedError,

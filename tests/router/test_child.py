@@ -1,4 +1,4 @@
-"""The child-process contract (angzarr_client.child) with the
+"""The child-process contract (angzarr.child) with the
 handler-contract tier's counter: a parent launches tests/router/child_counter.py
 as a child, waits for its readiness to report SERVING at the socket it
 named, and calls ComponentService.Describe and
@@ -25,8 +25,8 @@ import grpc
 import pytest
 from grpc_health.v1 import health_pb2, health_pb2_grpc
 
-from angzarr_client.child import SOCKET_ENV
-from angzarr_client.proto.io.angzarr.component.v1 import (
+from angzarr.child import SOCKET_ENV
+from angzarr.proto.io.angzarr.component.v1 import (
     component_pb2,
     component_pb2_grpc,
 )

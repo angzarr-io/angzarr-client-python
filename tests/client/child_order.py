@@ -1,6 +1,6 @@
 """A child process for tests/client/steps/test_child.py
 (parity/client/child.feature): an "order" aggregate component under
-:func:`angzarr_client.child.run_child`.
+:func:`angzarr.child.run_child`.
 
 Run as ``python -m tests.client.child_order`` from the repository root.
 
@@ -22,9 +22,9 @@ import pathlib
 from google.protobuf import wrappers_pb2
 from grpc_health.v1 import health_pb2
 
-from angzarr_client import ComponentHost, configure_logging, describe, readiness
-from angzarr_client.child import run_child
-from angzarr_client.router import AggregateDispatch, Rebuilder, Router
+from angzarr import ComponentHost, configure_logging, describe, readiness
+from angzarr.child import run_child
+from angzarr.router import AggregateDispatch, Rebuilder, Router
 
 GATE_ENV = "ANGZARR_TEST_READINESS_GATE"
 PROGRAM_VERSION = "0.0.0+test"

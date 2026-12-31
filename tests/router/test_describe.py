@@ -14,9 +14,9 @@ from __future__ import annotations
 
 import pytest
 
-from angzarr_client import describe
-from angzarr_client.proto.io.angzarr.v1 import options_pb2, types_pb2
-from angzarr_client.router import (
+from angzarr import describe
+from angzarr.proto.io.angzarr.v1 import options_pb2, types_pb2
+from angzarr.router import (
     AggregateDispatch,
     PolicyDispatch,
     ProjectorDispatch,

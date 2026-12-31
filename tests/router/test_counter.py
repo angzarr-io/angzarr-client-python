@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from angzarr_client.router import CodedError, GrpcCode
+from angzarr.router import CodedError, GrpcCode
 
 from . import contract as fx
 from .gen import counter_pb2

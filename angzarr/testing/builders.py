@@ -25,7 +25,7 @@ from ..helpers import now as _now
 def make_timestamp() -> Timestamp:
     """Create a timestamp for now.
 
-    Alias for angzarr_client.helpers.now() for backwards compatibility.
+    Alias for angzarr.helpers.now() for backwards compatibility.
 
     Returns:
         Current time as protobuf Timestamp
