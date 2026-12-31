@@ -13,11 +13,13 @@ duck-typed ``register_*`` / ``dispatch_*`` surface.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import signal
 import threading
 import time
+from concurrent import futures
 from types import SimpleNamespace
 
 import grpc
@@ -30,6 +32,7 @@ from angzarr_client.host import (
     COMMAND_HANDLER_SERVICE,
     COMPONENT_SERVICE,
     POLICY_SERVICE,
+    _Dispatcher,
 )
 from angzarr_client.proto.io.angzarr.component.v1 import (
     command_handler_pb2,
@@ -343,6 +346,89 @@ def test_a_dispatch_failure_is_logged_through_the_hosts_logger(hosts):
     with pytest.raises(grpc.RpcError):
         fx.send(channel, _command())
     assert logger.records == [("error", "dispatch_failed", {"error": "boom"})]
+
+
+def _cancelled_coroutine():
+    """What an ``async`` handler run to its end from a thread raises when its
+    own work was cancelled."""
+
+    async def handler():
+        raise asyncio.CancelledError
+
+    asyncio.run(handler())
+
+
+def _raising(exc: BaseException):
+    def handler():
+        raise exc
+
+    return handler
+
+
+@pytest.mark.parametrize(
+    "handler",
+    [
+        _raising(SystemExit(3)),
+        _raising(KeyboardInterrupt()),
+        _raising(asyncio.CancelledError()),
+        _raising(futures.CancelledError()),
+        _cancelled_coroutine,
+    ],
+    ids=["exit", "interrupt", "cancelled", "future-cancelled", "coroutine"],
+)
+def test_a_handler_that_ends_its_thread_is_a_crash_and_the_host_serves_on(
+    hosts, handler
+):
+    # None of these is an Exception to the event loop: unanswered, the caller
+    # waits for its deadline, and an exit takes the server's own thread along.
+    logger = _RecordingLogger()
+    behaviours = [handler]
+
+    def answer(kind, *args):
+        if behaviours:
+            behaviours.pop()()
+        return _RESPONSES[kind]()
+
+    host, _router = _aggregate_host(answer, logger=logger)
+    channel = hosts(host)
+    with pytest.raises(grpc.RpcError) as err:
+        fx.send(channel, _command())
+    assert err.value.code() == grpc.StatusCode.UNAVAILABLE
+    info = _error_info(err.value)
+    assert (info.reason, dict(info.metadata)) == (
+        "ANGZARR_REASON_UNHANDLED_HANDLER_ERROR",
+        {"cause": "ANGZARR_REASON_HANDLER_PANICKED"},
+    )
+    assert [record[:2] for record in logger.records] == [("error", "dispatch_failed")]
+    assert fx.send(channel, _command()) == command_handler_pb2.HandleResponse()
+    assert host.health_status(READINESS_SERVICE) == _SERVING
+
+
+def test_a_call_its_caller_cancels_is_no_failure_of_the_handler(monkeypatch, hosts):
+    # The loop's own cancellation: answered as a crash, every caller that gave
+    # up would read in the log as a broken handler.
+    cancelled = threading.Event()
+    call = _Dispatcher.call
+
+    async def watched(self, *args):
+        try:
+            return await call(self, *args)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    monkeypatch.setattr(_Dispatcher, "call", watched)
+    logger = _RecordingLogger()
+    gate = _Gate()
+    host, _router = _aggregate_host(gate, logger=logger)
+    channel = hosts(host)
+    future = _in_flight(channel, _command())
+    assert gate.entered.wait(5)
+    assert future.cancel()
+    assert cancelled.wait(5)
+    gate.release.set()
+    assert fx.send(channel, _command()) == command_handler_pb2.HandleResponse()
+    assert logger.records == []
 
 
 @pytest.fixture

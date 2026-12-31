@@ -101,7 +101,8 @@ raised as `Refused(message)` and answered OK in `HandleResponse`'s
 `refused` arm. Every other failure travels as its gRPC status with a
 `google.rpc.Status` in `grpc-status-details-bin`: an `ErrorInfo` (reason = the
 key, metadata = its args) and the same as an `io.angzarr.v1.DiagnosticList`,
-its args typed. A crash is UNAVAILABLE. A command or fact whose `(root)` field
+its args typed. A crash is UNAVAILABLE, and so is a
+handler's `sys.exit()`: the process serves on. A command or fact whose `(root)` field
 names another stream than it was sent to is refused
 (`ANGZARR_REASON_NOT_ITS_STREAM`). A handler's own bug is `Bug(key, **args)` or
 `RetryableBug(key, status, **args)`, both

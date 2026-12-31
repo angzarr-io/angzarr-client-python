@@ -41,7 +41,8 @@ gRPC status, a key and an argument map, never text (decision 14.37): the
 status message is the error's code, and the ``grpc-status-details-bin``
 trailer carries a ``google.rpc.Status`` whose ``ErrorInfo`` has the code as
 its reason and the args as its metadata, and beside it the typed error itself
-(``DiagnosticList``). Any other exception is a crash, UNAVAILABLE
+(``DiagnosticList``). Any other exception is a crash, ``sys.exit()``, an
+interrupt and a cancellation in a handler among them, UNAVAILABLE
 ``ANGZARR_REASON_UNHANDLED_HANDLER_ERROR`` with cause
 ``ANGZARR_REASON_HANDLER_PANICKED``; its text goes to the host's log only.
 
@@ -68,6 +69,7 @@ import os
 import signal
 import threading
 from collections.abc import Callable
+from concurrent import futures
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -177,9 +179,32 @@ class _Dispatcher:
         """``fn(request)`` on the pool, its failure the call's."""
         loop = asyncio.get_running_loop()
         try:
-            return await loop.run_in_executor(self._executor, fn, request)
+            return await loop.run_in_executor(
+                self._executor, self._kept_in, fn, request
+            )
         except Exception as exc:  # noqa: BLE001 - every failure is answered, coded
             await self._abort(context, exc)
+
+    def _kept_in(self, fn: Callable, request):
+        """``fn(request)``, on the pool's thread, where every way out of it is
+        the handler's own. An exit, an interrupt or a cancellation is answered
+        as a crash here: let through, the event loop would take it as its own,
+        and end or leave the call unanswered."""
+        try:
+            return fn(request)
+        except futures.CancelledError as exc:
+            raise self._crashed(repr(exc)) from None
+        except Exception:
+            raise
+        except BaseException as exc:  # noqa: BLE001 - a handler's exit is its crash
+            raise self._crashed(repr(exc)) from None
+
+    def _crashed(self, error: str) -> Exception:
+        """What a crash is answered as; what escaped stays in the host's log."""
+        from .router.errors import panicked
+
+        self._log.error("dispatch_failed", error=error)
+        return panicked()
 
     async def gathered(self, context, requests, dispatch: Callable):
         """``dispatch`` of a whole stream, answered once: a command's or a
@@ -197,16 +222,10 @@ class _Dispatcher:
 
     async def _abort(self, context, exc: Exception) -> None:
         """End the call with ``exc``. One that is not coded is a crash of the
-        transport edge's own, answered as any crash; what escaped stays in the
-        host's log."""
+        transport edge's own, answered as any crash."""
         from .router import CodedError
-        from .router.errors import panicked
 
-        if isinstance(exc, CodedError):
-            failure = exc
-        else:
-            self._log.error("dispatch_failed", error=str(exc))
-            failure = panicked()
+        failure = exc if isinstance(exc, CodedError) else self._crashed(str(exc))
         details = failure.status().SerializeToString()
         context.set_trailing_metadata(((_STATUS_DETAILS_KEY, details),))
         await context.abort(grpc_status_code(failure.grpc), failure.code)
