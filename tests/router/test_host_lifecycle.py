@@ -20,6 +20,7 @@ import signal
 import threading
 import time
 from concurrent import futures
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 import grpc
@@ -167,6 +168,15 @@ def _until(predicate, timeout: float = 5.0) -> bool:
     return predicate()
 
 
+@pytest.fixture(autouse=True)
+def exits(monkeypatch):
+    """The statuses :meth:`ComponentHost.run` ended the process with, which
+    would end these tests with it."""
+    statuses: list[int] = []
+    monkeypatch.setattr(os, "_exit", statuses.append)
+    return statuses
+
+
 @pytest.fixture
 def hosts():
     """Start hosts on free local ports (guarded against hangs); stop them all
@@ -206,6 +216,22 @@ def _command(domain: str = "counter"):
 def _in_flight(channel, parts, timeout=5):
     """A command's call, started and not waited for."""
     return fx.rpc(channel, parts).future(iter(parts), timeout=timeout)
+
+
+def _seen_cancelled(monkeypatch) -> threading.Event:
+    """Set once the host has seen that a caller gave its call up."""
+    cancelled = threading.Event()
+    call = _Dispatcher.call
+
+    async def watched(self, *args):
+        try:
+            return await call(self, *args)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    monkeypatch.setattr(_Dispatcher, "call", watched)
+    return cancelled
 
 
 def _loop_threads() -> list[threading.Thread]:
@@ -249,26 +275,43 @@ def test_max_workers_bounds_concurrent_dispatches(hosts, kwargs, calls, bound):
     assert gate.peak == bound
 
 
-def test_stop_waits_for_a_running_dispatch_even_with_no_grace(hosts):
+def test_stop_ends_with_the_grace_though_a_dispatch_still_runs(hosts):
+    # A handler that never returns would otherwise hold the stop for good.
     gate = _Gate()
     host, _router = _aggregate_host(gate)
     channel = hosts(host)
     future = _in_flight(channel, _command(), 10)
     assert gate.entered.wait(5)
-    stopper = threading.Thread(target=host.stop, kwargs={"grace": 0}, daemon=True)
+    try:
+        _within(lambda: host.stop(grace=0))
+        assert (gate.active, gate.finished_at) == (1, [])
+        assert host.wait(timeout=0)
+        assert _outcome(future) == grpc.StatusCode.UNAVAILABLE
+    finally:
+        gate.release.set()
+
+
+def test_a_dispatch_whose_caller_gave_up_has_the_rest_of_the_grace(monkeypatch, hosts):
+    # No call is in flight any more, but its handler is still at work: ended
+    # there, it is cut off in the middle of what it writes.
+    cancelled = _seen_cancelled(monkeypatch)
+    gate = _Gate()
+    host, _router = _aggregate_host(gate)
+    channel = hosts(host)
+    future = _in_flight(channel, _command())
+    assert gate.entered.wait(5)
+    assert future.cancel()
+    assert cancelled.wait(5)
+    stopper = threading.Thread(target=host.stop, kwargs={"grace": 20}, daemon=True)
     stopper.start()
     try:
-        with pytest.raises(grpc.RpcError) as err:
-            future.result()
-        assert err.value.code() == grpc.StatusCode.UNAVAILABLE
-        time.sleep(0.3)
-        assert stopper.is_alive(), "stop returned while a dispatch was running"
+        # The server is down; only the handler is left.
+        assert _until(lambda: host.health_status(LIVENESS_SERVICE) == _NOT_SERVING)
     finally:
         gate.release.set()
     stopper.join(10)
-    stopped_at = time.monotonic()
     assert not stopper.is_alive()
-    assert len(gate.finished_at) == 1 and gate.finished_at[0] <= stopped_at
+    assert len(gate.finished_at) == 1
 
 
 def test_stop_lets_an_in_flight_call_finish_and_stays_not_serving(monkeypatch, hosts):
@@ -306,9 +349,18 @@ def _two_calls_racing_the_grace(channel, gate):
     return early, late
 
 
-def _release_around_five_seconds(gate) -> None:
-    threading.Timer(4.5, gate.releases["early"].set).start()
-    threading.Timer(5.5, gate.releases["late"].set).start()
+@contextmanager
+def _released_around_five_seconds(gate):
+    """Release the two calls on either side of five seconds from now."""
+    timers = [
+        threading.Timer(4.5, gate.releases["early"].set),
+        threading.Timer(5.5, gate.releases["late"].set),
+    ]
+    for timer in timers:
+        timer.start()
+    yield
+    for timer in timers:
+        timer.join()
 
 
 def _outcome(future) -> grpc.StatusCode:
@@ -324,12 +376,10 @@ def test_stop_grace_defaults_to_five_seconds(hosts):
     host, _router = _aggregate_host(gate)
     channel = hosts(host)
     early, late = _two_calls_racing_the_grace(channel, gate)
-    _release_around_five_seconds(gate)
-    _within(host.stop, timeout=15)
-    assert (_outcome(early), _outcome(late)) == (
-        grpc.StatusCode.OK,
-        grpc.StatusCode.UNAVAILABLE,
-    )
+    with _released_around_five_seconds(gate):
+        _within(host.stop, timeout=15)
+        outcomes = (_outcome(early), _outcome(late))
+    assert outcomes == (grpc.StatusCode.OK, grpc.StatusCode.UNAVAILABLE)
 
 
 # --- dispatch failures and the logger ---------------------------------------
@@ -456,17 +506,7 @@ def test_a_handler_that_ends_its_thread_is_a_crash_and_the_host_serves_on(
 def test_a_call_its_caller_cancels_is_no_failure_of_the_handler(monkeypatch, hosts):
     # The loop's own cancellation: answered as a crash, every caller that gave
     # up would read in the log as a broken handler.
-    cancelled = threading.Event()
-    call = _Dispatcher.call
-
-    async def watched(self, *args):
-        try:
-            return await call(self, *args)
-        except asyncio.CancelledError:
-            cancelled.set()
-            raise
-
-    monkeypatch.setattr(_Dispatcher, "call", watched)
+    cancelled = _seen_cancelled(monkeypatch)
     logger = _RecordingLogger()
     gate = _Gate()
     host, _router = _aggregate_host(gate, logger=logger)
@@ -734,7 +774,7 @@ def _run_in_main_thread(host: ComponentHost, script, **run_kwargs) -> None:
         raise failures[0]
 
 
-def test_run_logs_start_and_shutdown_and_restores_signal_handlers():
+def test_run_logs_start_and_shutdown_and_restores_signal_handlers(exits):
     logger = _RecordingLogger()
     gate = _Gate()
     host, _router = _aggregate_host(gate, logger=logger)
@@ -745,20 +785,16 @@ def test_run_logs_start_and_shutdown_and_restores_signal_handlers():
         future = _in_flight(channel, _command(), 10)
         assert gate.entered.wait(5)
         os.kill(os.getpid(), signal.SIGTERM)
-        try:
-            outcome["code"] = _outcome(future)
-        finally:
-            gate.release.set()
+        outcome["code"] = _outcome(future)
 
-    release_fallback = threading.Timer(3.0, gate.release.set)
-    release_fallback.start()
     try:
         _run_in_main_thread(host, script, grace=0)
     finally:
-        release_fallback.cancel()
-        release_fallback.join(5)
+        gate.release.set()
     # grace=0 reaches stop(): the in-flight call is cut off, not awaited.
     assert outcome["code"] == grpc.StatusCode.UNAVAILABLE
+    # Its handler still runs, and Python's own exit would wait for it.
+    assert exits == [0]
     address = logger.records[0][2]["address"]
     assert address.startswith("127.0.0.1:")
     assert logger.records == [
@@ -780,7 +816,7 @@ def test_run_logs_start_and_shutdown_and_restores_signal_handlers():
     assert host.wait(timeout=0)
 
 
-def test_run_grace_defaults_to_five_seconds():
+def test_run_grace_defaults_to_five_seconds(exits):
     gate = _Gate()
     host, _router = _aggregate_host(gate)
     outcomes: list[grpc.StatusCode] = []
@@ -788,11 +824,12 @@ def test_run_grace_defaults_to_five_seconds():
     def script(channel):
         early, late = _two_calls_racing_the_grace(channel, gate)
         os.kill(os.getpid(), signal.SIGTERM)
-        _release_around_five_seconds(gate)
-        outcomes.extend([_outcome(early), _outcome(late)])
+        with _released_around_five_seconds(gate):
+            outcomes.extend([_outcome(early), _outcome(late)])
 
     _run_in_main_thread(host, script)
     assert outcomes == [grpc.StatusCode.OK, grpc.StatusCode.UNAVAILABLE]
+    assert exits == [0]
 
 
 def test_run_stops_on_a_signal_delivered_to_another_thread():
@@ -820,7 +857,7 @@ def test_run_stops_on_a_signal_delivered_to_another_thread():
     assert host.wait(timeout=0)
 
 
-def test_run_honours_a_signal_that_arrives_while_the_host_is_starting():
+def test_run_honours_a_signal_that_arrives_while_the_host_is_starting(exits):
     # The handlers are installed before the server starts: a SIGTERM during
     # startup stops the host gracefully instead of hitting the default
     # disposition (process termination) or being lost.
@@ -836,6 +873,8 @@ def test_run_honours_a_signal_that_arrives_while_the_host_is_starting():
     host.run("127.0.0.1:0", grace=0)
     assert host.wait(timeout=0)
     assert host.health_status("") == _NOT_SERVING
+    # With no handler left at work, the program goes on after it.
+    assert exits == []
 
 
 def test_run_with_a_failing_start_raises_and_restores_the_signal_handlers():

@@ -53,6 +53,7 @@ all registered before the server serves. Readiness, the overall server and
 every served service report ``NOT_SERVING`` until the readiness supervisor has
 seen the server listening, and again once shutdown begins; in-flight calls then
 complete within the grace period, and liveness, ``SERVING`` until then, ends. A
+handler still running after it is given up: the process ends without it. A
 Unix-socket host removes its socket file on shutdown.
 
 A coordinator that watches a component over a network pings it while a call is
@@ -67,9 +68,13 @@ is used from ordinary synchronous code: ``start()`` / ``stop()``, or
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import logging
 import os
 import signal
+import sys
 import threading
+import time
 from collections.abc import Callable
 from concurrent import futures
 from concurrent.futures import ThreadPoolExecutor
@@ -181,14 +186,23 @@ class _Dispatcher:
     def __init__(self, executor: ThreadPoolExecutor, logger) -> None:
         self._executor = executor
         self._log = logger
+        # What the pool runs or is to run, whether or not its caller waits.
+        self._running: set[futures.Future] = set()
+
+    def end(self, timeout: float) -> bool:
+        """Take nothing more, and give the handlers still at work ``timeout``
+        seconds: whether all have returned. One that has not cannot be
+        stopped, and keeps its thread."""
+        self._executor.shutdown(wait=False, cancel_futures=True)
+        return not futures.wait(set(self._running), timeout).not_done
 
     async def call(self, context, fn: Callable, request):
         """``fn(request)`` on the pool, its failure the call's."""
-        loop = asyncio.get_running_loop()
         try:
-            return await loop.run_in_executor(
-                self._executor, self._kept_in, fn, request
-            )
+            work = self._executor.submit(self._kept_in, fn, request)
+            self._running.add(work)
+            work.add_done_callback(self._running.discard)
+            return await asyncio.wrap_future(work)
         except Exception as exc:  # noqa: BLE001 - every failure is answered, coded
             await self._abort(context, exc)
 
@@ -382,6 +396,9 @@ class ComponentHost:
         #: from its rules when the host starts; None before either.
         self.descriptor = None
         self._component_name: str | None = None
+        self._dispatcher: _Dispatcher | None = None
+        # Whether a handler outlived the grace of the stop.
+        self._outlived = False
         # Components registered after the first: never hosted; start()
         # refuses while any is.
         self._refused: list[str] = []
@@ -393,7 +410,6 @@ class ComponentHost:
         self._server: grpc.aio.Server | None = None
         self._health: _RecordingHealth | None = None
         self._supervisor: asyncio.Task | None = None
-        self._executor: ThreadPoolExecutor | None = None
         self._socket_path: str | None = None
         self._stopped = threading.Event()
         self.address = ""
@@ -529,8 +545,11 @@ class ComponentHost:
     def stop(self, grace: float | None = 5.0) -> None:
         """Stop serving: readiness and all that follow it turn NOT_SERVING,
         new calls are refused, in-flight calls complete within ``grace``
-        seconds, then liveness ends, a Unix socket file is removed and an owned router is closed. Idempotent.
-        """
+        seconds, then liveness ends, a Unix socket file is removed and an owned
+        router is closed. A handler still running then is left behind on its
+        thread, which Python waits for when it exits: :meth:`run` and
+        :func:`~angzarr_client.child.run_child` end the process themselves.
+        Idempotent."""
         if self._stopped.is_set():
             return
         if self._loop is None:
@@ -546,6 +565,17 @@ class ComponentHost:
                 self.router.close()
             self._stopped.set()
 
+    def _leave(self) -> None:
+        """End the process with status 0 if a handler outlived the grace of
+        :meth:`stop`; nothing otherwise. Python's own exit would wait for the
+        handler's thread. What is logged and printed is written out first."""
+        if not self._outlived:
+            return
+        for write_out in (logging.shutdown, sys.stdout.flush, sys.stderr.flush):
+            with contextlib.suppress(Exception):
+                write_out()
+        os._exit(0)
+
     def wait(self, timeout: float | None = None) -> bool:
         """Block until the host stops; True once it has."""
         return self._stopped.wait(timeout)
@@ -553,7 +583,10 @@ class ComponentHost:
     def run(self, address: str | None = None, grace: float = 5.0) -> None:
         """Start, serve until SIGTERM or SIGINT, then stop. The handlers are
         installed before the server starts, so a signal during startup stops
-        the host gracefully; the previous handlers are restored on return."""
+        the host gracefully; the previous handlers are restored on return. It
+        does not return, but ends the process with status 0, when a handler
+        outlived ``grace``: what is logged and printed is written out first, and
+        nothing after this call is run, ``atexit`` functions included."""
         stopping = threading.Event()
 
         def _request_stop(signum, frame):
@@ -580,6 +613,7 @@ class ComponentHost:
             self.stop(grace)
             if started:
                 self._log.info("server_shutdown", services=self.services)
+        self._leave()
 
     def __enter__(self) -> Self:
         return self
@@ -609,10 +643,11 @@ class ComponentHost:
     # --- event-loop side -----------------------------------------------
 
     async def _start(self, address: str) -> str:
-        self._executor = ThreadPoolExecutor(
+        executor = ThreadPoolExecutor(
             max_workers=self._max_workers, thread_name_prefix="angzarr-dispatch"
         )
-        dispatcher = _Dispatcher(self._executor, self._log)
+        dispatcher = _Dispatcher(executor, self._log)
+        self._dispatcher = dispatcher
         server = grpc.aio.server(options=_SERVER_OPTIONS)
         router = self.router
         if COMPONENT_SERVICE in self.services:
@@ -671,6 +706,7 @@ class ComponentHost:
         return bound
 
     async def _stop(self, grace: float | None) -> None:
+        ends = time.monotonic() + (grace or 0)
         if self._supervisor is not None:
             self._supervisor.cancel()
             try:
@@ -684,8 +720,11 @@ class ComponentHost:
             await self._server.stop(grace)
         if self._health is not None:
             await self._health.set(LIVENESS_SERVICE, _NOT_SERVING)
-        if self._executor is not None:
-            self._executor.shutdown(wait=True)
+        if self._dispatcher is not None:
+            # A handler whose caller gave its call up is still at work. The
+            # loop may wait for it: it serves nothing any more.
+            left = max(0.0, ends - time.monotonic())
+            self._outlived = not self._dispatcher.end(left)
         if self._socket_path and os.path.exists(self._socket_path):
             os.remove(self._socket_path)
 

@@ -24,7 +24,9 @@ the same for every language:
 - The child serves until its stdin reaches end of file (the host closed it
   or exited) or it receives SIGTERM or SIGINT, reading and discarding
   anything given on stdin. It then reports itself not ready, stops the host
-  gracefully, removes the socket file and returns.
+  gracefully, removes the socket file and returns. When a handler outlives
+  the grace it does not return, but ends the process with status 0, its logs
+  and prints written out (:meth:`~angzarr_client.host.ComponentHost.run`).
 """
 
 from __future__ import annotations
@@ -124,3 +126,4 @@ def run_child(
         for sig, handler in previous.items():
             signal.signal(sig, handler)
         host.stop(grace)
+    host._leave()

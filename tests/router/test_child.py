@@ -129,6 +129,37 @@ def test_a_stopped_child_exits_cleanly_with_nothing_on_stdout(child, how):
     assert not os.path.exists(child.path)
 
 
+@pytest.mark.parametrize(
+    ("runs", "how"), [("child", "stdin"), ("child", "sigterm"), ("run", "sigterm")]
+)
+def test_a_handler_that_never_returns_does_not_keep_the_process(tmp_path, runs, how):
+    # Python joins a pool's threads as it exits, so one stuck handler would
+    # hold the process until its host kills it, socket and buffered log left
+    # behind (child-protocol.md section 5).
+    entered = tmp_path / "entered"
+    argv = (runs, str(entered), "0.2")
+    c = Child(str(tmp_path / "stuck.sock"), *argv, module="child_stuck")
+    try:
+        with grpc.insecure_channel(c.address) as channel:
+            parts = fx.delivery("counter", 1)
+            call = fx.rpc(channel, parts)(iter(parts), timeout=60)
+            deadline = time.monotonic() + STARTUP_TIMEOUT
+            while not entered.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert entered.exists()
+            code, out, err = c.finish(how)
+            with pytest.raises(grpc.RpcError) as cut:
+                list(call)
+        assert cut.value.code() == grpc.StatusCode.UNAVAILABLE
+    finally:
+        c.kill()
+    assert code == 0, err
+    assert not os.path.exists(c.path)
+    printed = err if runs == "child" else out
+    assert "printed by the handler" in printed
+    assert "logged by the handler" in err
+
+
 def test_a_relative_socket_path_is_bound_against_the_childs_directory():
     c = Child("child-relative.sock")
     try:
