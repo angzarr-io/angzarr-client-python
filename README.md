@@ -172,7 +172,7 @@ its `program_version` and one arm of its `kind`:
 
 | arm | what `describe` fills it with |
 |---|---|
-| `aggregate` | its aggregate, its state's full name (unset for one that keeps none), each command with its conflict mode, its refusals and the events it emits, each fact with the events it emits, and every event it folds or emits, each with its `commutes_with` |
+| `aggregate` | its aggregate, its state's full name (unset for one that keeps none), each command with its conflict mode, its refusals and the events it emits, each fact with the events it emits, and every event those commands and facts emit, each with its `commutes_with` |
 | `policy` | its input aggregates (one per `on_event` source), what it sends, and which of that are facts any aggregate may take (`shared_facts`) |
 | `projector` | its input aggregates (`for_aggregates`), each named: there is no wildcard aggregate (decision 14.53) |
 
@@ -218,8 +218,9 @@ A rule is handed the old payload (an `Any`) and answers the new one (an
 `Any`, or a message, packed). A payload goes through every rule its type
 reaches, each rule at most once, and is answered as is when none applies. The
 answer is keyed by the event's sequence, or `no_sequence` for a lone command or
-fact payload. A rule that fails is `ANGZARR_REASON_UNHANDLED_HANDLER_ERROR`,
-caused by the rule's source type.
+fact payload. A rule that fails is answered as any handler that does:
+`ANGZARR_REASON_UNHANDLED_HANDLER_ERROR`, caused by the key it raised, or a
+crash.
 
 The sidecar's `ComponentService.Describe` answers the descriptor's
 upcaster arm (decision 14.155), which the host builds when it starts from
