@@ -284,6 +284,85 @@ def test_a_crash_of_an_async_function_is_answered_and_the_next_is_served(
     assert answer.sequence == fx.seq(0)
 
 
+def _leave(ends):
+    raise ends
+
+
+async def _ends(ends):
+    raise ends
+
+
+async def _gathers(ends):
+    await asyncio.gather(_ends(ends), asyncio.sleep(0))
+
+
+async def _groups(ends):
+    async with asyncio.TaskGroup() as group:
+        group.create_task(_ends(ends))
+
+
+async def _forgets(ends):
+    task = asyncio.create_task(_ends(ends))
+    # The loop has gone round, and the task has run, once this goes on.
+    await asyncio.sleep(0)
+    assert task.done()
+
+
+async def _calls_soon(ends):
+    asyncio.get_running_loop().call_soon(_leave, ends)
+    await asyncio.sleep(0)
+
+
+async def _stops(_ends):
+    asyncio.get_running_loop().stop()
+    await asyncio.sleep(0)
+
+
+@pytest.mark.parametrize("ends", [SystemExit, KeyboardInterrupt])
+@pytest.mark.parametrize(
+    ("way", "crashes"),
+    [
+        (_gathers, True),
+        (_groups, True),
+        (_forgets, False),
+        (_calls_soon, False),
+        (_stops, False),
+    ],
+    ids=["gather", "group", "forgotten task", "call soon", "stop"],
+)
+def test_nothing_that_an_async_function_starts_ends_the_loop(
+    started, way, crashes, ends  # noqa: F811
+):
+    # The loop is everyone's: once it ends, this call, the one that waits beside
+    # it and every later one are waited for for good, and the host says SERVING.
+    release = asyncio.Event()
+    waiting = threading.Event()
+
+    async def fold(_projection, _event, ctx):
+        root = ctx.source_root.uuid.bytes
+        if root == fx.root_of("beside"):
+            waiting.set()
+            await release.wait()
+        elif root == fx.root_of("ends"):
+            await way(ends())
+        else:
+            release.set()
+
+    table = _projector().on_event(INCREASED, fold)
+    channel = started(ComponentHost(Router()).add_projector(table, describe(table)))
+    held = fx.tracked_book("beside", [0])
+    beside = fx.rpc(channel, held)(iter(held), timeout=20)
+    assert waiting.wait(20)
+    if crashes:
+        with pytest.raises(grpc.RpcError) as failed:
+            fx.send(channel, fx.tracked_book("ends", [0]))
+        assert failed.value.code() == grpc.StatusCode.UNAVAILABLE
+    else:
+        assert len(fx.send(channel, fx.tracked_book("ends", [0]))) == 1
+    assert len(fx.send(channel, fx.tracked_book("next", [0]))) == 1
+    assert len(list(beside)) == 1
+
+
 def test_async_functions_share_one_loop_and_wait_side_by_side(started):  # noqa: F811
     # The first waits for what only the second does, and by a thing that is of
     # one loop: on two loops, or one after the other, it never ends.
