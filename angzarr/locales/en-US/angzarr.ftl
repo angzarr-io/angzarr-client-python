@@ -54,3 +54,6 @@ FUNCTION_ASYNC = { $function } is async: nothing runs the coroutine it answers
 FUNCTION_YIELDS = { $function } yields where no list is answered: nothing runs it
 TIME_WITHOUT_ZONE = { $time } has no time zone: which instant it is cannot be told
 VERDICT_MISSING = { $function } acts outside, and no verdict goes before it: give one, or declare the reactor idempotent
+VERDICT_NEVER_ASKED = { $function } is a verdict that nobody asks: the reactor is declared idempotent, or has no act for it
+COMPENSATION_NO_FACT = { $function } answers a refusal with something else than one fact's own message: it goes to the stream that led to the refused command, and names no other
+TIME_OUT_OF_RANGE = the time { $time } cannot be held: a time is of the years 1 to 9999, in UTC

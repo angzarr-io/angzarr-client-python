@@ -21,9 +21,13 @@ from angzarr.router import (
     Emit,
     GrpcCode,
     PageContext,
+    PolicyContext,
+    ProjectionContext,
+    ReactorContext,
     Rebuilder,
     from_duration,
     from_timestamp,
+    pack,
     to_duration,
     to_timestamp,
 )
@@ -87,6 +91,88 @@ def test_a_span_is_the_same_both_ways(span, held):
 @pytest.mark.parametrize(("nanos", "microseconds"), [(1_999, 1), (-1_999, -1)])
 def test_a_span_is_cut_to_the_microsecond(nanos, microseconds):
     assert from_duration(Duration(nanos=nanos)) == timedelta(microseconds=microseconds)
+
+
+YEAR_10000 = 253_402_300_800
+
+
+@pytest.mark.parametrize(
+    "held",
+    [
+        Timestamp(seconds=YEAR_10000),
+        Timestamp(seconds=-62_135_596_801),
+        Timestamp(seconds=2**63 - 1),
+        Timestamp(nanos=-1),
+    ],
+    ids=["year 10000", "year 0", "the largest", "negative nanos"],
+)
+def test_a_time_on_the_wire_that_is_none_is_a_defect(held):
+    # Taken for a crash, it would be sent again, to no end: it stays as it is.
+    with pytest.raises(CodedError) as refused:
+        from_timestamp(held)
+    err = refused.value
+    assert (err.code, err.grpc) == ("TIME_OUT_OF_RANGE", GrpcCode.INTERNAL)
+    assert err.extras == {"time": f"{held.seconds}s {held.nanos}ns"}
+
+
+def test_a_time_that_leaves_the_calendar_on_the_way_to_utc_is_a_defect():
+    first = datetime(1, 1, 1, tzinfo=timezone(timedelta(hours=14)))
+    with pytest.raises(CodedError) as refused:
+        to_timestamp(first)
+    err = refused.value
+    assert (err.code, err.grpc) == ("TIME_OUT_OF_RANGE", GrpcCode.INTERNAL)
+    assert err.extras == {"time": "0001-01-01T00:00:00+14:00"}
+
+
+@pytest.mark.parametrize(
+    "convert",
+    [
+        lambda: from_duration(Duration(seconds=2**63 - 1)),
+        lambda: to_duration(timedelta.max),
+    ],
+    ids=["from the wire", "to the wire"],
+)
+def test_a_span_that_the_other_side_cannot_hold_is_a_defect(convert):
+    with pytest.raises(CodedError) as refused:
+        convert()
+    assert (refused.value.code, refused.value.grpc) == (
+        "TIME_OUT_OF_RANGE",
+        GrpcCode.INTERNAL,
+    )
+
+
+def _wrong_time(table, parts, meta) -> CodedError:
+    meta.recorded_at.seconds = YEAR_10000
+    with pytest.raises(CodedError) as failed:
+        fx.dispatch(table, parts)
+    return failed.value
+
+
+@pytest.mark.parametrize("kind", ["command", "policy", "projector"])
+def test_a_wrong_time_of_what_is_handed_over_is_permanent(kind):
+    page = fx.event_page(0, pack(counter_pb2.Increased()))
+    if kind == "command":
+        parts, table = fx.increase_command(1), fx.counter_aggregate([])
+        err = _wrong_time(table, parts, parts[-1].command)
+    elif kind == "policy":
+        parts = fx.react_parts(fx.cover_of("counter", "c-1"), [page])
+        err = _wrong_time(fx.order_policy([]), parts, parts[-1].event.meta)
+    else:
+        parts = fx.project_parts(fx.cover_of("counter", "c-1"), [page])
+        err = _wrong_time(fx.counter_projector(), parts, parts[-1].event.meta)
+    assert err.grpc == GrpcCode.INTERNAL
+    assert "TIME_OUT_OF_RANGE" in (err.code, err.extras.get("cause"))
+
+
+@pytest.mark.parametrize(
+    "context", [CommandContext, PolicyContext, ProjectionContext, ReactorContext]
+)
+def test_a_context_made_by_hand_takes_no_time_without_a_zone(context):
+    # A test that gives one passes on times that no real context has.
+    with pytest.raises(CodedError) as refused:
+        context(recorded_at=NOON.replace(tzinfo=None))
+    assert refused.value.code == "TIME_WITHOUT_ZONE"
+    assert context(recorded_at=NOON).recorded_at == NOON
 
 
 def _applied(at: Timestamp | None) -> tuple[list, list]:

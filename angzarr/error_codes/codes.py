@@ -95,6 +95,14 @@ FUNCTION_YIELDS = "FUNCTION_YIELDS"
 
 # An author's or a caller's time that does not say its zone (details: time).
 TIME_WITHOUT_ZONE = "TIME_WITHOUT_ZONE"
+# A time that the other side cannot hold, Python's or the wire's (details: time).
+TIME_OUT_OF_RANGE = "TIME_OUT_OF_RANGE"
 
 # A reactor's act that no verdict goes before (details: function, the act).
 VERDICT_MISSING = "VERDICT_MISSING"
+# A reactor's verdict that is asked before no act (details: function, the
+# verdict).
+VERDICT_NEVER_ASKED = "VERDICT_NEVER_ASKED"
+# What a policy or a reactor answers to a refusal, and is no fact (details:
+# function).
+COMPENSATION_NO_FACT = "COMPENSATION_NO_FACT"

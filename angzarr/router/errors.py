@@ -27,7 +27,7 @@ import logging
 from google.protobuf import any_pb2
 from google.rpc import error_details_pb2, status_pb2
 
-from .. import _later
+from .. import _later, _times
 from ..diagnostic import display
 from ..proto.io.angzarr.v1 import reason_args, types_pb2
 from ..proto.io.angzarr.v1.reasons_pb2 import AngzarrReason
@@ -61,15 +61,19 @@ DUPLICATE_COMPONENT = _key(AngzarrReason.ANGZARR_REASON_DUPLICATE_COMPONENT)
 # end that a handler has no answer for (event-receivers.md section 2.2), a
 # cover naming an edition, a call whose parts do not make a whole one, an
 # author's function that is async, or yields where it answers no list, an
-# author's time that does not say its zone, and a reactor's act that no verdict
-# goes before.
+# author's time that does not say its zone or cannot be held, a reactor's act that
+# no verdict goes before, a verdict that nobody asks, and an answer to a refusal
+# that is no fact.
 ANSWER_UNWRITTEN = "ANSWER_UNWRITTEN"
 UNKNOWN_EDITION = "UNKNOWN_EDITION"
 CALL_NOT_WHOLE = "CALL_NOT_WHOLE"
 FUNCTION_ASYNC = "FUNCTION_ASYNC"
 FUNCTION_YIELDS = "FUNCTION_YIELDS"
-TIME_WITHOUT_ZONE = "TIME_WITHOUT_ZONE"
+TIME_WITHOUT_ZONE = _times.TIME_WITHOUT_ZONE
+TIME_OUT_OF_RANGE = _times.TIME_OUT_OF_RANGE
 VERDICT_MISSING = "VERDICT_MISSING"
+VERDICT_NEVER_ASKED = "VERDICT_NEVER_ASKED"
+COMPENSATION_NO_FACT = "COMPENSATION_NO_FACT"
 
 
 class GrpcCode(enum.IntEnum):

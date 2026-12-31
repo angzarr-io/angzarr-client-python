@@ -1,6 +1,6 @@
 """Tests for helper functions."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from uuid import UUID as PyUUID
 
 import pytest
@@ -359,6 +359,22 @@ class TestConstructionHelpers:
         ts = parse_timestamp("2024-01-15T10:30:00Z")
         tq = temporal_by_time(ts)
         assert tq.as_of_time.ToJsonString() == "2024-01-15T10:30:00Z"
+
+    @pytest.mark.parametrize(
+        "ask",
+        [
+            lambda: temporal_by_time(
+                datetime(1, 1, 1, tzinfo=timezone(timedelta(hours=14)))
+            ),
+            lambda: parse_timestamp("0001-01-01T00:00:00+14:00"),
+        ],
+        ids=["asked", "parsed"],
+    )
+    def test_a_time_outside_the_calendar_is_refused(self, ask) -> None:
+        """In UTC it is of no year that a time may have."""
+        with pytest.raises(InvalidTimestampError) as refused:
+            ask()
+        assert refused.value.code in ("TIME_OUT_OF_RANGE", "TIMESTAMP_PARSE_FAILED")
 
     def test_temporal_by_a_time_without_a_zone_is_refused(self) -> None:
         """Taken for UTC, the answer would be of another hour, and nothing

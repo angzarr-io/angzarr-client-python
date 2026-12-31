@@ -15,7 +15,7 @@ from google.protobuf import any_pb2
 from google.protobuf.message import DecodeError, Message
 from google.protobuf.timestamp_pb2 import Timestamp
 
-from .._times import EPOCH, moment
+from .._times import EPOCH
 from ..proto.io.angzarr.v1 import reason_args, types_pb2
 from .calls import HandleCall, History, RecordCall, field_of, plain
 from .errors import (
@@ -33,6 +33,7 @@ from .errors import (
     type_name,
 )
 from .plain import no_list_of
+from .times import recorded, to_timestamp
 
 # An applier: (state, event Any, its PageContext).
 Applier = Callable[[object, any_pb2.Any, "PageContext"], None]
@@ -210,6 +211,9 @@ class CommandContext:
     recorded_at: datetime = EPOCH
     window: list = field(default_factory=list)
 
+    def __post_init__(self) -> None:
+        to_timestamp(self.recorded_at)
+
     def event_meta(
         self, program_version: str, recorded_at: Timestamp | None
     ) -> types_pb2.EventMeta:
@@ -270,7 +274,7 @@ def _context(arm: str, book, input_id: str, call) -> CommandContext:
         provenance=_provenance(page) if page is not None else None,
         input_id=field_of(page, input_id) if page is not None else None,
         correlation_id=field_of(page, "correlation_id") if page is not None else None,
-        recorded_at=moment(call.recorded_at),
+        recorded_at=recorded(call.recorded_at),
     )
 
 
@@ -315,7 +319,7 @@ class PageContext:
     def recorded_at(self) -> datetime:
         """When the event was recorded, in UTC."""
         meta = self.meta
-        return moment(None if meta is None else field_of(meta, "recorded_at"))
+        return recorded(None if meta is None else field_of(meta, "recorded_at"))
 
 
 _CURRENT_PAGE: ContextVar[PageContext | None] = ContextVar(

@@ -14,6 +14,7 @@ from .._times import EPOCH
 from ..proto.io.angzarr.v1 import types_pb2
 from .calls import field_of, plain
 from .context import PageContext
+from .times import to_timestamp
 
 if TYPE_CHECKING:
     from typing import Self
@@ -60,6 +61,9 @@ class _EventContext:
     recorded_at: datetime = EPOCH
     correlation_id: UUID | None = None
     meta: types_pb2.EventMeta | None = None
+
+    def __post_init__(self) -> None:
+        to_timestamp(self.recorded_at)
 
     @classmethod
     def of(cls, page: PageContext, **more) -> Self:

@@ -26,7 +26,6 @@ from ._pb import (
     SequenceRange,
     TemporalQuery,
 )
-from .error_codes import codes
 from .errors import InvalidTimestampError
 
 # Type variable for generic message type
@@ -234,6 +233,8 @@ def parse_timestamp(rfc3339: str) -> datetime:
         ts = Timestamp()
         ts.FromJsonString(rfc3339)
         return _times.moment(ts)
+    except _times.BadTime as bad:
+        raise InvalidTimestampError(bad.code, details=bad.details) from None
     except ValueError as e:
         # protobuf's own text, a third party's, travels verbatim
         # (decision 14.37).
@@ -283,12 +284,12 @@ def temporal_by_sequence(seq: int) -> TemporalQuery:
 def temporal_by_time(moment: datetime) -> TemporalQuery:
     """Create a temporal selection as of ``moment``. One without a zone is
     refused: :class:`~angzarr.errors.InvalidTimestampError`,
-    ``TIME_WITHOUT_ZONE``."""
-    if not _times.zoned(moment):
-        raise InvalidTimestampError(
-            codes.TIME_WITHOUT_ZONE, details={_times.TIME: moment.isoformat()}
-        )
-    return TemporalQuery(as_of_time=_times.timestamp(moment))
+    ``TIME_WITHOUT_ZONE``; one outside the calendar in UTC too,
+    ``TIME_OUT_OF_RANGE``."""
+    try:
+        return TemporalQuery(as_of_time=_times.timestamp(moment))
+    except _times.BadTime as bad:
+        raise InvalidTimestampError(bad.code, details=bad.details) from None
 
 
 def correlated_metadata(correlation_id: str | UUID | None) -> list[tuple[str, str]]:
