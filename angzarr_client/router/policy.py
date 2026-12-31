@@ -27,7 +27,7 @@ with no callback answers ``ANGZARR_REASON_NO_REFUSAL_HANDLER``.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import KW_ONLY, dataclass, field
 
 from google.protobuf import any_pb2
 
@@ -150,10 +150,12 @@ def no_refusal_handler(payload: any_pb2.Any) -> CodedError:
 @dataclass
 class PolicyDispatch:
     """One policy's dispatch table: its name, its sources (the aggregates of
-    the events it names, each once, in the order first named), the commands and facts it declares it sends, its
-    event handlers by fully-qualified type and its one refusal callback."""
+    the events it names, each once, in the order first named), the commands
+    and facts it declares it sends, its event handlers by fully-qualified type
+    and its one refusal callback."""
 
     name: str
+    _: KW_ONLY
     input_aggregates: list[str] = field(default_factory=list)
     sends: list[str] = field(default_factory=list)
     events: dict[str, PolicyEventThunk] = field(default_factory=dict)

@@ -196,3 +196,10 @@ def test_the_router_routes_both_calls_to_the_policy():
     assert len(answered.outputs) == 1
     refusal = router.dispatch_handle_refusal(_refused_command(4))
     assert refusal.HasField("compensation")
+
+
+def test_a_policy_is_made_with_its_name_alone():
+    # It has no destination of its own, so code that still names one must fail
+    # when it starts, not take the destination for a source.
+    with pytest.raises(TypeError):
+        PolicyDispatch("OrderFulfillment", "inventory")
