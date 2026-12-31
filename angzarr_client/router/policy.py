@@ -215,8 +215,11 @@ class PolicyDispatch:
                 raise missing
             return response
         readable(page.serialization, event.type_url)
-        answered = call(ctx, written(event, thunk), event, ctx)
-        response.outputs.extend(caused_by(answered, ctx.sequence))
+
+        def reaction() -> list[cpb.Output]:
+            return caused_by(thunk(event, ctx), ctx.sequence)
+
+        response.outputs.extend(call(ctx, written(event, reaction)))
         return response
 
     def handle_refusal(

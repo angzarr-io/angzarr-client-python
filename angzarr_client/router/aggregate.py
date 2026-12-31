@@ -118,6 +118,17 @@ class NotIdempotent(AssertionError):
         super().__init__(text)
 
 
+def _packed(step: Step) -> Step:
+    """``step`` whose answer is an Emit of packed events. Part of the step, so
+    that a generator runs, and what is no message fails, as business code."""
+
+    def run(state, ctx) -> Emit:
+        emit = _emit(step(state, ctx))
+        return Emit([as_any(event) for event in emit.events], emit.then)
+
+    return run
+
+
 def _emit(answer) -> Emit:
     if isinstance(answer, Emit):
         return answer
@@ -265,19 +276,19 @@ class AggregateDispatch:
         :class:`NotIdempotent` naming the events the second run emitted,
         that it continued, or a run's failure. ``state`` is not changed."""
         page = PageContext(ctx.cover)
+        step = _packed(step)
         try:
-            first = _emit(call(page, step, state, ctx))
+            first = call(page, step, state, ctx)
             after = copy.deepcopy(state)
-            events = [as_any(event) for event in first.events]
             meta = ctx.event_meta(self.program_version)
             self.rebuilder.apply_emitted(
-                after, events, ctx.cover, ctx.next_sequence, meta
+                after, first.events, ctx.cover, ctx.next_sequence, meta
             )
-            again = _emit(call(page, step, after, ctx))
+            again = call(page, step, after, ctx)
         except CodedError as failed:
             raise NotIdempotent(failed=failed) from None
         if again.events:
-            raise NotIdempotent(emitted=[as_any(event) for event in again.events])
+            raise NotIdempotent(emitted=again.events)
         if again.then is not None:
             raise NotIdempotent(continued=True)
 
@@ -293,17 +304,15 @@ class AggregateDispatch:
         answered: list[any_pb2.Any] = []
         step: Step = lambda state, ctx: thunk(payload, state, ctx)
         while True:
-            answer = call_input(ctx.arm, page, step, state, ctx)
+            answer = call_input(ctx.arm, page, _packed(step), state, ctx)
             if isinstance(answer, Refused):
                 return answer, state
-            emit = _emit(answer)
-            events = [as_any(event) for event in emit.events]
             at = ctx.next_sequence + len(answered)
-            self.rebuilder.apply_emitted(state, events, cover, at, meta)
-            answered.extend(events)
-            if emit.then is None:
+            self.rebuilder.apply_emitted(state, answer.events, cover, at, meta)
+            answered.extend(answer.events)
+            if answer.then is None:
                 return answered, state
-            step = emit.then
+            step = answer.then
 
 
 def _accepted(events, state) -> cpb.Accepted:
