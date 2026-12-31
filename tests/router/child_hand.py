@@ -4,7 +4,8 @@ from :func:`angzarr.describe`, no generated code) under
 :func:`angzarr.child.run_child`.
 
 Run as ``python -m tests.router.child_hand <kind>`` from the repository root,
-``<kind>`` one of aggregate, policy, projector.
+``<kind>`` one of aggregate, policy, projector,
+reactor.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from angzarr import ComponentHost, configure_logging, describe
 from angzarr.child import run_child
 
 from .contract import TEST_PROGRAM_VERSION, counter_aggregate
-from .hand import reserving, totals
+from .hand import booking, reserving, totals
 
 
 def host(kind: str) -> ComponentHost:
@@ -24,6 +25,7 @@ def host(kind: str) -> ComponentHost:
         "aggregate": lambda: counter_aggregate([]),
         "policy": reserving,
         "projector": totals,
+        "reactor": booking,
     }[kind]()
     descriptor = describe(table, program_version=TEST_PROGRAM_VERSION)
     host = ComponentHost(program_version=TEST_PROGRAM_VERSION)

@@ -53,3 +53,4 @@ CALL_NOT_WHOLE = the call's parts are missing or out of place
 FUNCTION_ASYNC = { $function } is async: nothing runs the coroutine it answers
 FUNCTION_YIELDS = { $function } yields where no list is answered: nothing runs it
 TIME_WITHOUT_ZONE = { $time } has no time zone: which instant it is cannot be told
+VERDICT_MISSING = { $function } acts outside, and no verdict goes before it: give one, or declare the reactor idempotent

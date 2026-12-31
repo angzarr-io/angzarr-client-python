@@ -25,6 +25,7 @@ from angzarr.host import (
     COMPONENT_SERVICE,
     POLICY_SERVICE,
     PROJECTOR_SERVICE,
+    REACTOR_SERVICE,
     UPCASTER_SERVICE,
     grpc_status_code,
 )
@@ -46,6 +47,7 @@ from angzarr.router import (
 from . import contract as fx
 from .contract import TEST_PROGRAM_VERSION, described
 from .gen import counter_pb2
+from .hand import booking
 
 _SERVING = health_pb2.HealthCheckResponse.SERVING
 _NOT_SERVING = health_pb2.HealthCheckResponse.NOT_SERVING
@@ -445,6 +447,7 @@ def test_services_are_the_component_then_its_kind_then_application_services():
         ("aggregate", COMMAND_HANDLER_SERVICE),
         ("policy", POLICY_SERVICE),
         ("projector", PROJECTOR_SERVICE),
+        ("reactor", REACTOR_SERVICE),
     ],
 )
 def test_a_host_serves_its_one_component_kind(kind, service):
@@ -460,6 +463,7 @@ _TABLES = {
     "aggregate": lambda: fx.counter_aggregate([]),
     "policy": lambda: fx.order_policy([]),
     "projector": lambda: fx.counter_projector("counter"),
+    "reactor": booking,
 }
 
 

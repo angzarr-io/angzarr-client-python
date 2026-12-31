@@ -24,7 +24,8 @@ and one arm of its ``kind`` oneof:
 - ``policy``: its ``input_aggregates``, its ``sends``, and among those the
   facts any aggregate may take (``shared_facts``);
 - ``projector``: its ``input_aggregates``, each named (no wildcard
-  aggregate, decision 14.53).
+  aggregate, decision 14.53);
+- ``reactor``: as a policy's, and whether it is declared ``idempotent``.
 
 What a message declares is named by the fields of messages nested in it
 (``Emits``, ``Refuses``, ``CommutesWith``; docs/design/component-options.md),
@@ -48,7 +49,8 @@ from .proto.io.angzarr.v1 import options_pb2, types_pb2
 _AGGREGATE = types_pb2.COMPONENT_KIND_AGGREGATE
 _POLICY = types_pb2.COMPONENT_KIND_POLICY
 _PROJECTOR = types_pb2.COMPONENT_KIND_PROJECTOR
-_KINDS = (_AGGREGATE, _POLICY, _PROJECTOR)
+_REACTOR = types_pb2.COMPONENT_KIND_REACTOR
+_KINDS = (_AGGREGATE, _POLICY, _PROJECTOR, _REACTOR)
 
 
 def _full_name(message) -> str:
@@ -145,6 +147,16 @@ def _policy(dispatch) -> types_pb2.PolicyDescriptor:
     )
 
 
+def _reactor(dispatch) -> types_pb2.ReactorDescriptor:
+    sent = _policy(dispatch)
+    return types_pb2.ReactorDescriptor(
+        input_aggregates=sent.input_aggregates,
+        sends=sent.sends,
+        shared_facts=sent.shared_facts,
+        idempotent=dispatch.idempotent,
+    )
+
+
 def describe(
     dispatch,
     *,
@@ -177,6 +189,8 @@ def describe(
         descriptor.aggregate.CopyFrom(_aggregate(dispatch, state_type, declared_by))
     elif kind == _POLICY:
         descriptor.policy.CopyFrom(_policy(dispatch))
+    elif kind == _REACTOR:
+        descriptor.reactor.CopyFrom(_reactor(dispatch))
     else:
         descriptor.projector.input_aggregates.extend(dispatch.aggregates)
         descriptor.projector.SetInParent()

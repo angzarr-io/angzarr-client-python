@@ -18,7 +18,8 @@ from .context import PageContext
 if TYPE_CHECKING:
     from typing import Self
 
-_NONE = UUID(int=0)
+#: The UUID of what has none.
+NO_UUID = UUID(int=0)
 
 
 @dataclass(frozen=True)
@@ -26,7 +27,7 @@ class StreamRoot:
     """A stream: its aggregate and its root. As text it is the root's UUID."""
 
     aggregate: str = ""
-    uuid: UUID = _NONE
+    uuid: UUID = NO_UUID
 
     @classmethod
     def of(cls, cover: types_pb2.Cover | None) -> StreamRoot:
@@ -34,7 +35,7 @@ class StreamRoot:
         names none."""
         if cover is None:
             return cls()
-        return cls(cover.aggregate, uuid_of(field_of(cover, "root")) or _NONE)
+        return cls(cover.aggregate, uuid_of(field_of(cover, "root")) or NO_UUID)
 
     def cover(self) -> types_pb2.Cover:
         """The cover that addresses it."""

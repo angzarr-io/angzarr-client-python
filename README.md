@@ -3,12 +3,13 @@
 The home of [Angzarr](https://angzarr.io) for Python:
 
 - **`angzarr.router`**: the router, native Python (decision 14.42).
-  It hosts one component (an aggregate, a policy or a projector) on the
+  It hosts one component (an aggregate, a policy, a projector or a reactor) on the
   component contract's messages (`io.angzarr.component.v1`) and does only
   dispatch. It routes by type URL, folds the history the coordinator
   delivers, and runs a command's or a fact's handler (Handle, Record), a
   policy's reaction and its refusal callback (React, HandleRefusal), a
-  projector (Project), and an upcaster sidecar's rules (Upcast). Whatever escapes
+  projector (Project), a reactor's verdict and act (Verdict, React,
+  HandleRefusal), and an upcaster sidecar's rules (Upcast). Whatever escapes
   business code becomes a key and its args. Admission, upcasting on the
   read and input paths, snapshots, descriptor validation, output checks and
   conflict judgement are the coordinator's. Its complete
@@ -66,11 +67,11 @@ host.run()   # binds the transport the environment selects; stops on SIGTERM / S
 ```
 
 A host serves exactly ONE component (one business process is one
-component): `add_policy` or `add_projector` instead of `add_aggregate`,
+component): `add_policy`, `add_projector` or `add_reactor` instead of `add_aggregate`,
 each with its descriptor. Each kind is served on its own service: an
 aggregate on `CommandHandlerService` (Handle, Record), a policy on
 `PolicyService` (React, HandleRefusal), a projector on `ProjectorService`
-(Project). A stream's state, events and input come in pieces, of any size; a
+(Project), a reactor on `ReactorService` (Verdict, React, HandleRefusal). A stream's state, events and input come in pieces, of any size; a
 policy, a projector and an upcaster answer each event before the next is sent.
 `start` refuses (`ConfigurationError`) a host with no component
 (`ANGZARR_REASON_NO_COMPONENTS_REGISTERED`), a second component
@@ -105,14 +106,14 @@ its args typed. A crash is UNAVAILABLE, and so is a
 handler's `sys.exit()`: the process serves on. A command or fact whose `(root)` field
 names another stream than it was sent to is refused
 (`ANGZARR_REASON_NOT_ITS_STREAM`). A handler's own bug is `Bug(key, **args)` or
-`RetryableBug(key, status, **args)`, both
+`RetryableBug(key, status, **args)`, its status a `RetryableStatus`, both
 `ANGZARR_REASON_UNHANDLED_HANDLER_ERROR` caused by the key.
 
 ### Writing a component by hand
 
 Everything the CLI generates can be replaced by hand. The dispatch table
-is `angzarr.router`'s `AggregateDispatch`, `PolicyDispatch` or
-`ProjectorDispatch`, filled in with its handlers.
+is `angzarr.router`'s `AggregateDispatch`, `PolicyDispatch`,
+`ProjectorDispatch` or `ReactorDispatch`, filled in with its handlers.
 Handlers are ordinary synchronous functions, run on the host's worker
 pool. An `async def` one, which nothing would await, is refused where it is
 registered (`FUNCTION_ASYNC`, naming it), and so is a fold or an applier that
@@ -164,6 +165,28 @@ reserve = (
 )
 ```
 
+A reactor acts outside, and reports what it found with the outputs of a policy.
+Before each act its verdict is asked, with the same arguments: `Deliver()` to
+act, or `Skip(outputs)` where the act was done already, with what it would have
+answered. An act registered without one is refused (`VERDICT_MISSING`), but for
+the delete and the end of a stream, and in a reactor declared
+`ReactorDispatch(name, idempotent=True)`, which has none:
+
+```python
+from angzarr.router import Deliver, ReactorDispatch, Skip
+
+def won_verdict(event, ctx):              # ctx: a ReactorContext, a policy's with key and event
+    return Skip() if booked(ctx.key) else Deliver()
+
+def won(event, ctx):
+    book(ctx.key, ctx.recorded_at)        # the key is the same each time this event comes
+
+scorebook = ReactorDispatch("scorebook").on_event("game", "my.v1.GameWon", won, won_verdict)
+```
+
+`on_refused(act, verdict)` takes both for the refusal of a command it sent, each
+`(command, refusal, ctx)`; the act, and a `Skip`, answer one fact or none.
+
 A policy sets an alarm for a stream with `alarm(ctx.source_root, "turn", at)` and
 cancels it with `cancel_alarm(ctx.source_root, "turn")`, among its outputs; it
 declares the scheduler's commands it uses,
@@ -175,7 +198,7 @@ fact `io.angzarr.scheduler.v1.RecordAlarm`.
 An aggregate ends a stream by answering `end_stream()` last:
 `return [Retired(), end_stream()]`.
 
-A policy and a projector are also handed the delete of a stream
+A policy, a projector and a reactor are also handed the delete of a stream
 (`io.angzarr.v1.StreamDeleted`) and its end (`io.angzarr.v1.StreamEnded`), each
 registered under its name as any event's handler is. One with no handler for it,
 or with one that raises `NotImplementedError`, fails on it (UNIMPLEMENTED
@@ -190,6 +213,7 @@ its `program_version` and one arm of its `kind`:
 | `aggregate` | its aggregate, its state's full name (unset for one that keeps none), each command with its conflict mode, its refusals and the events it emits, each fact with the events it emits, and every event those commands and facts emit, each with its `commutes_with` |
 | `policy` | its input aggregates (one per `on_event` source), what it sends, and which of that are facts any aggregate may take (`shared_facts`) |
 | `projector` | its input aggregates (`for_aggregates`), each named: there is no wildcard aggregate (decision 14.53) |
+| `reactor` | as a policy's, and whether it is declared `idempotent` |
 
 A message's options are read from its descriptor in the default pool (its
 generated module must be imported); a type not found there is described by

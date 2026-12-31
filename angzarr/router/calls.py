@@ -28,7 +28,7 @@ def plain(sequence: types_pb2.Sequence | None) -> int:
     return 0 if sequence is None else sequence.sequence
 
 
-def _not_whole() -> CodedError:
+def not_whole() -> CodedError:
     """INVALID_ARGUMENT ``CALL_NOT_WHOLE``: a stream whose parts are missing or
     out of their place."""
     return CodedError(CALL_NOT_WHOLE, GrpcCode.INVALID_ARGUMENT)
@@ -52,12 +52,12 @@ class History:
 
     def _start(self, snapshot: types_pb2.Snapshot) -> None:
         if self.snapshot is not None or self.pages:
-            raise _not_whole()
+            raise not_whole()
         self.snapshot = snapshot
 
     def _follow(self, page: types_pb2.EventPage) -> None:
         if plain(page.sequence) < self.head():
-            raise _not_whole()
+            raise not_whole()
         self.pages.append(page)
 
 
@@ -88,7 +88,7 @@ class HandleCall:
                 return cls(book, history, window.pages, at)
             else:
                 _gather(history, request, part, allowed=not window.pages)
-        raise _not_whole()
+        raise not_whole()
 
 
 @dataclass
@@ -113,14 +113,14 @@ class RecordCall:
                 history.cover = field_of(book, "cover")
                 return cls(book, history, field_of(request.fact, "recorded_at"))
             _gather(history, request, part, allowed=True)
-        raise _not_whole()
+        raise not_whole()
 
 
 def _book(part, name: str):
     """The book ``name`` of the call's last part, which is nothing without."""
     book = field_of(part, name)
     if book is None:
-        raise _not_whole()
+        raise not_whole()
     return book
 
 
@@ -135,7 +135,7 @@ def _gather(history: History, request, part: str | None, *, allowed: bool) -> No
     elif allowed and part == "event":
         history._follow(request.event)
     else:
-        raise _not_whole()
+        raise not_whole()
 
 
 @dataclass(frozen=True)
@@ -147,14 +147,14 @@ class EventCall:
     event: types_pb2.EventPage
 
 
-def one_refusal(parts: Iterable) -> types_pb2.RefusedCommand:
-    """The refusal a stream of ``PolicyService.HandleRefusal`` hands over: its
-    one message."""
+def one_message(parts: Iterable):
+    """The one message of a stream that hands over one thing whole: a refusal, or
+    anything of a reactor's."""
     parts = iter(parts)
-    refused = next(parts, None)
-    if refused is None or not _last(parts):
-        raise _not_whole()
-    return refused
+    message = next(parts, None)
+    if message is None or not _last(parts):
+        raise not_whole()
+    return message
 
 
 class Delivery:
@@ -176,4 +176,4 @@ class Delivery:
             return None
         if part == "event" and self._cover is not None:
             return EventCall(self._cover, request.event)
-        raise _not_whole()
+        raise not_whole()

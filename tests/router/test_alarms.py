@@ -46,7 +46,7 @@ with (pathlib.Path(__file__).parent / "alarms.tsv").open(encoding="utf-8") as _f
     EXAMPLES = list(csv.DictReader(_file, delimiter="\t"))
 
 
-def _sent(*answered, meta=None) -> list[policy_pb2.Output]:
+def _sent(*answered) -> list[policy_pb2.Output]:
     """What a policy that answers ``answered`` sends for one event."""
     policy = PolicyDispatch("p").on_event("game", INCREASED, lambda _e, _c: answered)
     page = fx.event_page(7, pack(counter_pb2.Increased()))

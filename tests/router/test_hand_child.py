@@ -17,14 +17,17 @@ import pytest
 from angzarr.proto.io.angzarr.component.v1 import (
     component_pb2,
     component_pb2_grpc,
+    reactor_pb2,
+    reactor_pb2_grpc,
 )
+from angzarr.proto.io.angzarr.v1 import types_pb2
 
 from . import contract as fx
 from .contract import TEST_PROGRAM_VERSION
 from .gen import counter_pb2
 from .test_child import Child
 
-KINDS = ["aggregate", "policy", "projector"]
+KINDS = ["aggregate", "policy", "projector", "reactor"]
 
 
 def _increased(aggregate: str) -> tuple:
@@ -39,6 +42,16 @@ def _call_kind_service(kind: str, channel) -> None:
     elif kind == "policy":
         (answer,) = fx.send(channel, fx.react_parts(*_increased("alpha")))
         assert answer.outputs
+    elif kind == "reactor":
+        cover, pages = _increased("alpha")
+        trigger = reactor_pb2.ReactorTrigger(
+            trigger=types_pb2.EventBook(cover=cover, pages=pages),
+            key=fx.uuid_of("key"),
+        )
+        stub = reactor_pb2_grpc.ReactorServiceStub(channel)
+        asked = reactor_pb2.VerdictRequest(trigger=trigger)
+        assert stub.Verdict(iter([asked]), timeout=5).verdict
+        assert stub.React(iter([trigger]), timeout=5).outputs
     else:
         (answer,) = fx.send(channel, fx.project_parts(*_increased("beta")))
         assert answer.publish

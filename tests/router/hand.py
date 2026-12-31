@@ -6,8 +6,10 @@ tests/router/child_hand.py runs them as child processes)."""
 from __future__ import annotations
 
 from angzarr.router import (
+    Deliver,
     PolicyDispatch,
     ProjectorDispatch,
+    ReactorDispatch,
     command,
 )
 
@@ -49,4 +51,18 @@ def reserving() -> PolicyDispatch:
         )
         .sending("test.counter.Reserve", "orders.v1.RecordStockUnavailable")
         .on_refused(refused)
+    )
+
+
+def booking() -> ReactorDispatch:
+    """Each Increased of "alpha" is acted on, and reported as a Reserve."""
+    return (
+        ReactorDispatch("booking")
+        .on_event(
+            "alpha",
+            INCREASED,
+            lambda _e, _c: [command(BETA_ROOT, counter_pb2.Reserve())],
+            lambda _e, _c: Deliver(),
+        )
+        .sending("test.counter.Reserve")
     )

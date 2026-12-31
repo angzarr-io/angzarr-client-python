@@ -135,27 +135,31 @@ def trigger_page(trigger: types_pb2.EventBook, command_book: types_pb2.CommandBo
     return trigger.pages[0] if trigger.pages else None
 
 
-def refusal_context(
-    trigger: types_pb2.EventBook | None, command_book: types_pb2.CommandBook
-) -> tuple[RefusalContext, PageContext]:
-    """A refusal callback's context, from a RefusedCommand's trigger book and
-    command (either may be absent: the router guards no envelope), and the place
-    of its event."""
-    page = trigger_page(trigger, command_book) if trigger is not None else None
+def refused_event(
+    refused: types_pb2.RefusedCommand,
+) -> tuple[PageContext, any_pb2.Any | None]:
+    """The event that led to the refused command, and its place; None where the
+    refusal carries none (the router guards no envelope)."""
+    trigger = field_of(refused, "trigger")
+    page = trigger_page(trigger, refused.command) if trigger is not None else None
     cover = field_of(trigger, "cover") if trigger is not None else None
     place = PageContext(cover) if page is None else PageContext.of(cover, page)
-    event = page_event(page) if page is not None else None
-    return RefusalContext(PolicyContext.of(place), command_book, event), place
+    return place, page_event(page) if page is not None else None
 
 
-def refused_parts(refused: types_pb2.RefusedCommand):
-    """A RefusedCommand's refused command (as sent), its payload, its typed
-    refusal, the callback's :class:`RefusalContext` and the place of the event
-    that led to it."""
-    sent = refused.command
-    payload = sent.page.payload
-    context, place = refusal_context(field_of(refused, "trigger"), sent)
-    return payload, refused.refusal, context, place
+def refused_parts(
+    refused: types_pb2.RefusedCommand,
+) -> tuple[any_pb2.Any, any_pb2.Any]:
+    """A RefusedCommand's command and its typed refusal, once business code may
+    be handed both and the event that led to them: on no edition, and in a
+    format this library reads."""
+    known_edition(refused.command.cover, refused.trigger.cover)
+    command, refusal = refused.command.page.payload, refused.refusal
+    readable(refused.command.page.serialization, command.type_url)
+    readable(refused.serialization, refusal.type_url)
+    for page in refused.trigger.pages:
+        readable(page.serialization, page.event.type_url)
+    return command, refusal
 
 
 def no_refusal_handler(payload: any_pb2.Any) -> CodedError:
@@ -254,14 +258,11 @@ class PolicyDispatch:
         raises, is a policy bug. With no callback,
         ``ANGZARR_REASON_NO_REFUSAL_HANDLER`` naming the refused command's
         type URL (C-0670)."""
-        known_edition(refused.command.cover, refused.trigger.cover)
-        payload, refusal, context, place = refused_parts(refused)
+        payload, refusal = refused_parts(refused)
         if self.refused is None:
             raise no_refusal_handler(payload)
-        readable(refused.command.page.serialization, payload.type_url)
-        readable(refused.serialization, refusal.type_url)
-        for page in refused.trigger.pages:
-            readable(page.serialization, page.event.type_url)
+        place, event = refused_event(refused)
+        context = RefusalContext(PolicyContext.of(place), refused.command, event)
 
         def compensation():
             answer = answer_of(self.refused, payload, refusal, context)

@@ -95,3 +95,6 @@ FUNCTION_YIELDS = "FUNCTION_YIELDS"
 
 # An author's or a caller's time that does not say its zone (details: time).
 TIME_WITHOUT_ZONE = "TIME_WITHOUT_ZONE"
+
+# A reactor's act that no verdict goes before (details: function, the act).
+VERDICT_MISSING = "VERDICT_MISSING"

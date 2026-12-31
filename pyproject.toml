@@ -155,6 +155,7 @@ source_paths = [
     "angzarr/router/event_context.py",
     "angzarr/router/policy.py",
     "angzarr/router/projector.py",
+    "angzarr/router/reactor.py",
     "angzarr/router/root.py",
     "angzarr/router/router.py",
     "angzarr/router/times.py",

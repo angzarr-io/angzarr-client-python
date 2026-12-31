@@ -18,7 +18,8 @@ from .errors import FUNCTION_ASYNC, FUNCTION_YIELDS, CodedError
 _FUNCTION = "function"
 
 
-def _refusal(code: str, function: Callable) -> CodedError:
+def refusal(code: str, function: Callable) -> CodedError:
+    """``code``, about ``function``, which it names."""
     while isinstance(function, functools.partial):
         function = function.func
     named = function if hasattr(function, "__qualname__") else type(function)
@@ -34,7 +35,7 @@ def plain_function(function: Callable) -> Callable:
     """``function``, given for the router to call; ``FUNCTION_ASYNC``, naming
     it, when it is an ``async`` one."""
     if _is_async(function) or _is_async(type(function).__call__):
-        raise _refusal(FUNCTION_ASYNC, function)
+        raise refusal(FUNCTION_ASYNC, function)
     return function
 
 
@@ -45,7 +46,7 @@ def answer_of(function: Callable, *args):
     if inspect.iscoroutine(answer):
         answer.close()
     if inspect.isawaitable(answer) or inspect.isasyncgen(answer):
-        raise _refusal(FUNCTION_ASYNC, function)
+        raise refusal(FUNCTION_ASYNC, function)
     return answer
 
 
@@ -54,7 +55,7 @@ def no_list_function(function: Callable) -> Callable:
     naming it, when it is a generator."""
     called = type(function).__call__
     if inspect.isgeneratorfunction(function) or inspect.isgeneratorfunction(called):
-        raise _refusal(FUNCTION_YIELDS, function)
+        raise refusal(FUNCTION_YIELDS, function)
     return plain_function(function)
 
 
@@ -63,5 +64,5 @@ def no_list_of(function: Callable, *args):
     a generator comes back."""
     answer = answer_of(function, *args)
     if inspect.isgenerator(answer):
-        raise _refusal(FUNCTION_YIELDS, function)
+        raise refusal(FUNCTION_YIELDS, function)
     return answer

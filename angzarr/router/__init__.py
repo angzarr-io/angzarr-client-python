@@ -5,7 +5,7 @@ code and the answer, on the component contract's messages
 folds the starting state and the pages it is given, runs a command's or a
 fact's handler and its continuations (Handle, Record), a policy's reaction to
 an event and its one refusal callback (React, HandleRefusal), a projector
-(Project) and an upcaster sidecar's rules (:class:`UpcasterDispatch`, Upcast), and turns
+(Project), a reactor (Verdict, React, HandleRefusal) and an upcaster sidecar's rules (:class:`UpcasterDispatch`, Upcast), and turns
 whatever escapes business code into a key and its args. Everything else
 (upcasting on the read and input paths, admission, snapshots, envelope
 checks, descriptor validation, output checks and stamping, conflict
@@ -33,6 +33,7 @@ from .errors import (
     GrpcCode,
     Refused,
     RetryableBug,
+    RetryableStatus,
     UnclassifiedError,
     any_decode_error,
     pack,
@@ -40,6 +41,7 @@ from .errors import (
 from .event_context import PolicyContext, ProjectionContext, StreamRoot
 from .policy import PolicyDispatch, RefusalContext, command, fact
 from .projector import ProjectorDispatch
+from .reactor import Deliver, ReactorContext, ReactorDispatch, Skip
 from .router import Router
 from .upcaster import UpcasterDispatch
 
@@ -50,6 +52,7 @@ __all__ = [
     "CancelledAlarm",
     "CodedError",
     "CommandContext",
+    "Deliver",
     "Delivery",
     "Emit",
     "EventCall",
@@ -62,12 +65,16 @@ __all__ = [
     "PolicyDispatch",
     "ProjectionContext",
     "ProjectorDispatch",
+    "ReactorContext",
+    "ReactorDispatch",
     "Rebuilder",
     "RecordCall",
     "RefusalContext",
     "Refused",
     "RetryableBug",
+    "RetryableStatus",
     "Router",
+    "Skip",
     "StreamRoot",
     "UnclassifiedError",
     "UpcasterDispatch",

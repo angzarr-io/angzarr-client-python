@@ -51,6 +51,7 @@ NOT_ITS_STREAM = _key(AngzarrReason.ANGZARR_REASON_NOT_ITS_STREAM)
 UNKNOWN_COMMAND_TYPE = _key(AngzarrReason.ANGZARR_REASON_UNKNOWN_COMMAND_TYPE)
 NO_FACT_HANDLER = _key(AngzarrReason.ANGZARR_REASON_NO_FACT_HANDLER)
 NO_REFUSAL_HANDLER = _key(AngzarrReason.ANGZARR_REASON_NO_REFUSAL_HANDLER)
+REACTOR_VERDICT_INVALID = _key(AngzarrReason.ANGZARR_REASON_REACTOR_VERDICT_INVALID)
 NO_COMPONENT_OF_KIND = _key(AngzarrReason.ANGZARR_REASON_NO_COMPONENT_OF_KIND)
 NO_HANDLERS_REGISTERED = _key(AngzarrReason.ANGZARR_REASON_NO_HANDLERS_REGISTERED)
 DUPLICATE_COMPONENT = _key(AngzarrReason.ANGZARR_REASON_DUPLICATE_COMPONENT)
@@ -58,14 +59,16 @@ DUPLICATE_COMPONENT = _key(AngzarrReason.ANGZARR_REASON_DUPLICATE_COMPONENT)
 # The router's own keys, for what the spec gives none: a stream's delete or
 # end that a handler has no answer for (event-receivers.md section 2.2), a
 # cover naming an edition, a call whose parts do not make a whole one, an
-# author's function that is async, or yields where it answers no list, and an
-# author's time that does not say its zone.
+# author's function that is async, or yields where it answers no list, an
+# author's time that does not say its zone, and a reactor's act that no verdict
+# goes before.
 ANSWER_UNWRITTEN = "ANSWER_UNWRITTEN"
 UNKNOWN_EDITION = "UNKNOWN_EDITION"
 CALL_NOT_WHOLE = "CALL_NOT_WHOLE"
 FUNCTION_ASYNC = "FUNCTION_ASYNC"
 FUNCTION_YIELDS = "FUNCTION_YIELDS"
 TIME_WITHOUT_ZONE = "TIME_WITHOUT_ZONE"
+VERDICT_MISSING = "VERDICT_MISSING"
 
 
 class GrpcCode(enum.IntEnum):
@@ -87,12 +90,17 @@ class GrpcCode(enum.IntEnum):
     DATA_LOSS = 15
 
 
-# The statuses a handler picks for a bug it marks retryable. Not
-# interchangeable: UNAVAILABLE resend, DEADLINE_EXCEEDED resend only if
-# idempotent, RESOURCE_EXHAUSTED wait longer.
-RETRYABLE = frozenset(
-    {GrpcCode.UNAVAILABLE, GrpcCode.DEADLINE_EXCEEDED, GrpcCode.RESOURCE_EXHAUSTED}
-)
+class RetryableStatus(enum.IntEnum):
+    """The statuses a handler picks for a bug it marks retryable. Not
+    interchangeable: UNAVAILABLE resend, DEADLINE_EXCEEDED resend only if
+    idempotent, RESOURCE_EXHAUSTED wait longer."""
+
+    UNAVAILABLE = GrpcCode.UNAVAILABLE
+    DEADLINE_EXCEEDED = GrpcCode.DEADLINE_EXCEEDED
+    RESOURCE_EXHAUSTED = GrpcCode.RESOURCE_EXHAUSTED
+
+
+RETRYABLE = frozenset(GrpcCode(status) for status in RetryableStatus)
 
 
 def _strings(args: dict[str, object]) -> dict[str, str]:
@@ -221,8 +229,7 @@ class Bug(CodedError):
 class RetryableBug(CodedError):
     """A retryable bug (a dependency is down, say):
     ``ANGZARR_REASON_UNHANDLED_HANDLER_ERROR`` under the status the handler
-    picks, given positionally: UNAVAILABLE, DEADLINE_EXCEEDED or
-    RESOURCE_EXHAUSTED; any other is a :class:`ValueError`. Its key and args
+    picks, given positionally: a :class:`RetryableStatus`; any other is a :class:`ValueError`. Its key and args
     are the cause, as a :class:`Bug`'s."""
 
     def __init__(self, key: str, status: int, /, **args: object) -> None:

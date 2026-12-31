@@ -6,7 +6,9 @@ messages (``io.angzarr.component.v1``, decision 14.118):
   aggregate;
 - ``React`` (one event of a delivery) and ``HandleRefusal`` (one refusal of a
   command it sent) to the policy;
-- ``Project`` (one event of a delivery) to the projector.
+- ``Project`` (one event of a delivery) to the projector;
+- ``Verdict``, ``React`` and ``HandleRefusal`` (one event, or one refusal) to
+  the reactor.
 
 A call is what its stream's parts make (:mod:`.calls`).
 
@@ -20,6 +22,7 @@ from __future__ import annotations
 import threading
 from typing import TYPE_CHECKING
 
+from ..proto.io.angzarr.component.v1 import reactor_pb2
 from ..proto.io.angzarr.v1 import reason_args, types_pb2
 from .calls import EventCall, HandleCall, RecordCall
 from .errors import (
@@ -35,11 +38,12 @@ if TYPE_CHECKING:
 _AGGREGATE = types_pb2.COMPONENT_KIND_AGGREGATE
 _POLICY = types_pb2.COMPONENT_KIND_POLICY
 _PROJECTOR = types_pb2.COMPONENT_KIND_PROJECTOR
+_REACTOR = types_pb2.COMPONENT_KIND_REACTOR
 
 
 class Router:
-    """Hosts one component's dispatch table: an aggregate, a policy or a
-    projector. Registration is not safe for
+    """Hosts one component's dispatch table: an aggregate, a policy, a
+    projector or a reactor. Registration is not safe for
     concurrent use; dispatch is (it keeps no state between deliveries)."""
 
     def __init__(self) -> None:
@@ -82,6 +86,7 @@ class Router:
     register_aggregate = _register
     register_policy = _register
     register_projector = _register
+    register_reactor = _register
 
     def _hosted(self, kind: int):
         component = self._component
@@ -110,3 +115,16 @@ class Router:
     def dispatch_project(self, call: EventCall):
         """``ProjectorService.Project``: one event for the projector."""
         return self._hosted(_PROJECTOR).project(call)
+
+    def dispatch_reactor_verdict(self, request: reactor_pb2.VerdictRequest):
+        """``ReactorService.Verdict``: whether the reactor is to act."""
+        return self._hosted(_REACTOR).verdict(request)
+
+    def dispatch_reactor_react(self, trigger: reactor_pb2.ReactorTrigger):
+        """``ReactorService.React``: one event for the reactor to act on."""
+        return self._hosted(_REACTOR).react(trigger)
+
+    def dispatch_reactor_handle_refusal(self, refusal: reactor_pb2.ReactorRefusal):
+        """``ReactorService.HandleRefusal``: one refusal for the reactor to act
+        on."""
+        return self._hosted(_REACTOR).handle_refusal(refusal)

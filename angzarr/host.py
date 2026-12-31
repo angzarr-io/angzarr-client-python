@@ -1,8 +1,8 @@
 """ComponentHost: serves the one component registered with the router
 binding over gRPC, next to the gRPC health service.
 
-One business process hosts exactly one component (an aggregate, policy or
-projector) for its one coordinator; a second registration
+One business process hosts exactly one component (an aggregate, policy,
+projector or reactor) for its one coordinator; a second registration
 is not hosted, and the host refuses to start, naming both
 (``ANGZARR_REASON_DUPLICATE_COMPONENT``). The host knows framework concepts
 only. An application registers its component (a generated
@@ -17,7 +17,8 @@ optionally, its own gRPC services; the host exposes:
 - the component's kind service (``io.angzarr.component.v1``, decision
   14.118): ``CommandHandlerService`` (an aggregate: Handle a command,
   Record a fact; decision 14.121), ``PolicyService`` (React and
-  HandleRefusal) or ``ProjectorService`` (Project).
+  HandleRefusal), ``ProjectorService`` (Project) or ``ReactorService`` (Verdict,
+  React and HandleRefusal).
 
 What a call hands over comes in pieces, each its own message of the call's
 stream (docs/design/handler-contract.md section 9). A command's or a fact's are
@@ -101,6 +102,8 @@ from .proto.io.angzarr.component.v1 import (
     policy_pb2_grpc,
     projector_pb2,
     projector_pb2_grpc,
+    reactor_pb2,
+    reactor_pb2_grpc,
     upcaster_pb2,
     upcaster_pb2_grpc,
 )
@@ -149,6 +152,7 @@ POLICY_SERVICE = policy_pb2.DESCRIPTOR.services_by_name["PolicyService"].full_na
 PROJECTOR_SERVICE = projector_pb2.DESCRIPTOR.services_by_name[
     "ProjectorService"
 ].full_name
+REACTOR_SERVICE = reactor_pb2.DESCRIPTOR.services_by_name["ReactorService"].full_name
 UPCASTER_SERVICE = upcaster_pb2.DESCRIPTOR.services_by_name["UpcasterService"].full_name
 
 #: The framework services a host can serve; anything else it serves is an
@@ -158,6 +162,7 @@ FRAMEWORK_SERVICES = (
     COMMAND_HANDLER_SERVICE,
     POLICY_SERVICE,
     PROJECTOR_SERVICE,
+    REACTOR_SERVICE,
     UPCASTER_SERVICE,
 )
 
@@ -317,12 +322,12 @@ class _PolicyServicer(policy_pb2_grpc.PolicyServiceServicer):
             yield response
 
     async def HandleRefusal(self, request_iterator, context):
-        from .router.calls import one_refusal
+        from .router.calls import one_message
 
         return await self._dispatcher.gathered(
             context,
             request_iterator,
-            lambda parts: self._router.dispatch_handle_refusal(one_refusal(parts)),
+            lambda parts: self._router.dispatch_handle_refusal(one_message(parts)),
         )
 
 
@@ -335,6 +340,32 @@ class _ProjectorServicer(projector_pb2_grpc.ProjectorServiceServicer):
         answer = _each_event(self._router.dispatch_project)
         async for response in self._dispatcher.each(context, request_iterator, answer):
             yield response
+
+
+class _ReactorServicer(reactor_pb2_grpc.ReactorServiceServicer):
+    def __init__(self, router, dispatcher: _Dispatcher) -> None:
+        self._router = router
+        self._dispatcher = dispatcher
+
+    async def _one(self, context, requests, dispatch: Callable):
+        """``dispatch`` of the one message of a stream."""
+        from .router.calls import one_message
+
+        return await self._dispatcher.gathered(
+            context, requests, lambda parts: dispatch(one_message(parts))
+        )
+
+    async def Verdict(self, request_iterator, context):
+        dispatch = self._router.dispatch_reactor_verdict
+        return await self._one(context, request_iterator, dispatch)
+
+    async def React(self, request_iterator, context):
+        dispatch = self._router.dispatch_reactor_react
+        return await self._one(context, request_iterator, dispatch)
+
+    async def HandleRefusal(self, request_iterator, context):
+        dispatch = self._router.dispatch_reactor_handle_refusal
+        return await self._one(context, request_iterator, dispatch)
 
 
 class _UpcasterServicer(upcaster_pb2_grpc.UpcasterServiceServicer):
@@ -434,6 +465,11 @@ class ComponentHost:
         """Register a projector's dispatch table and its descriptor; serves
         ProjectorService."""
         return self._add(dispatch, descriptor, "projector", PROJECTOR_SERVICE)
+
+    def add_reactor(self, dispatch, descriptor) -> ComponentHost:
+        """Register a reactor's dispatch table and its descriptor; serves
+        ReactorService."""
+        return self._add(dispatch, descriptor, "reactor", REACTOR_SERVICE)
 
     def _add(self, dispatch, descriptor, kind: str, service: str) -> ComponentHost:
         """Register the host's one component: ``descriptor`` is the
@@ -681,6 +717,10 @@ class ComponentHost:
         if self._kind == PROJECTOR_SERVICE:
             projector_pb2_grpc.add_ProjectorServiceServicer_to_server(
                 _ProjectorServicer(router, dispatcher), server
+            )
+        if self._kind == REACTOR_SERVICE:
+            reactor_pb2_grpc.add_ReactorServiceServicer_to_server(
+                _ReactorServicer(router, dispatcher), server
             )
         if self._upcaster is not None:
             upcaster_pb2_grpc.add_UpcasterServiceServicer_to_server(
