@@ -43,6 +43,7 @@ from .policy import PolicyDispatch, RefusalContext, command, fact
 from .projector import ProjectorDispatch
 from .reactor import Deliver, ReactorContext, ReactorDispatch, Skip
 from .router import Router
+from .times import from_duration, from_timestamp, to_duration, to_timestamp
 from .upcaster import UpcasterDispatch
 
 __all__ = [
@@ -86,5 +87,9 @@ __all__ = [
     "current_page",
     "end_stream",
     "fact",
+    "from_duration",
+    "from_timestamp",
     "pack",
+    "to_duration",
+    "to_timestamp",
 ]

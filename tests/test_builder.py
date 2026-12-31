@@ -1,5 +1,6 @@
 """Tests for builder classes."""
 
+from datetime import UTC, datetime
 from unittest.mock import Mock
 from uuid import UUID as PyUUID
 from uuid import uuid4
@@ -281,13 +282,13 @@ class TestQueryBuilder:
         client = self._mock_query_client()
 
         builder = QueryBuilder(client, "orders")
-        builder.as_of_time("2024-01-15T10:30:00Z")
+        builder.as_of_time(datetime(2024, 1, 15, 10, 30, tzinfo=UTC))
         query = builder.build()
 
-        assert query.temporal.as_of_time.seconds > 0
+        assert query.temporal.as_of_time.ToJsonString() == "2024-01-15T10:30:00Z"
 
     def test_as_of_time_invalid_raises_immediately(self) -> None:
-        """Audit finding #34 (Option B): a malformed RFC3339 string raises
+        """Audit finding #34 (Option B): a time without a zone raises
         ``InvalidTimestampError`` synchronously at the call site, not
         deferred to ``build()``. The previous deferred-error pattern
         survived last-call-wins setters and produced stale-error bugs."""
@@ -295,7 +296,7 @@ class TestQueryBuilder:
 
         builder = QueryBuilder(client, "orders")
         with pytest.raises(InvalidTimestampError):
-            builder.as_of_time("not-a-timestamp")
+            builder.as_of_time(datetime(2024, 1, 15, 10, 30))
 
     def test_as_of_time_failure_does_not_pollute_subsequent_setters(self) -> None:
         """After a failed `as_of_time(...)`, subsequent last-call-wins
@@ -304,10 +305,10 @@ class TestQueryBuilder:
 
         builder = QueryBuilder(client, "orders")
         with pytest.raises(InvalidTimestampError):
-            builder.as_of_time("not-a-timestamp")
+            builder.as_of_time(datetime(2024, 1, 15, 10, 30))
 
         # Same builder instance: a valid setter call now succeeds and
-        # build() must NOT raise the stale parse error.
+        # build() must NOT raise the stale error.
         builder.as_of_sequence(5)
         query = builder.build()
         assert query.temporal.as_of_sequence.sequence == 5

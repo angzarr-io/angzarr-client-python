@@ -40,6 +40,7 @@ from angzarr.errors import (
     InvalidTimestampError,
     TransportError,
 )
+from angzarr.helpers import parse_timestamp
 from angzarr.proto.io.angzarr.transport.distributed.v1 import query_pb2_grpc
 from angzarr.proto.io.angzarr.v1 import reason_args, types_pb2
 from angzarr.router import CodedError, GrpcCode
@@ -317,7 +318,9 @@ def _when_build_without_required(state: _State) -> None:
 @when("I build a query with invalid timestamp format")
 def _when_build_invalid_timestamp(state: _State) -> None:
     builder = QueryBuilder(None, "orders", uuid4())  # type: ignore[arg-type]
-    state.current_error = _capture(lambda: builder.as_of_time("yesterday at noon"))
+    state.current_error = _capture(
+        lambda: builder.as_of_time(parse_timestamp("yesterday at noon"))
+    )
 
 
 @when("I send a malformed request to the server")

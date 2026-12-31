@@ -9,10 +9,13 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from google.protobuf import any_pb2
 from google.protobuf.message import DecodeError, Message
+from google.protobuf.timestamp_pb2 import Timestamp
 
+from .._times import EPOCH, moment
 from ..proto.io.angzarr.v1 import reason_args, types_pb2
 from .calls import HandleCall, History, RecordCall, field_of, plain
 from .errors import (
@@ -190,7 +193,7 @@ class CommandContext:
       Produced; a fact's FactOrigin or Produced. None on a malformed page.
     - ``input_id``: a command's ``command_id`` or a fact's ``fact_id``.
     - ``correlation_id``: the input's correlation, as delivered.
-    - ``recorded_at``: when the input was accepted (decision 14.37).
+    - ``recorded_at``: when the input was accepted (decision 14.37), in UTC.
     - ``window``: an AGGREGATE_HANDLES command's window
       (``HandleRequest.window``; decision 14.122), the stream's events
       after the expected sequence its client decided against; empty at the
@@ -204,15 +207,18 @@ class CommandContext:
     provenance: Message | None = None
     input_id: types_pb2.UUID | None = None
     correlation_id: types_pb2.UUID | None = None
-    recorded_at: object | None = None
+    recorded_at: datetime = EPOCH
     window: list = field(default_factory=list)
 
-    def event_meta(self, program_version: str) -> types_pb2.EventMeta:
+    def event_meta(
+        self, program_version: str, recorded_at: Timestamp | None
+    ) -> types_pb2.EventMeta:
         """The metadata every event of this decision is stamped with
         (types.proto, EventMeta), under ``program_version``: its causation, the
         input's arm with its id and its provenance, a client's without its
         Handling, which is never persisted (decisions 14.102 and 14.127);
-        its correlation; and the instant it is recorded at. The coordinator
+        its correlation; and ``recorded_at``, when the input was accepted, as
+        the wire has it. The coordinator
         stamps the events it keeps with it; the router folds the decision's
         own events with it, so an applier reads at decide time what replay
         hands it."""
@@ -230,8 +236,8 @@ class CommandContext:
         cause.SetInParent()
         if self.correlation_id is not None:
             meta.correlation_id.CopyFrom(self.correlation_id)
-        if self.recorded_at is not None:
-            meta.recorded_at.CopyFrom(self.recorded_at)
+        if recorded_at is not None:
+            meta.recorded_at.CopyFrom(recorded_at)
         return meta
 
     def _command_provenance(self, cause: types_pb2.CommandCause) -> None:
@@ -264,7 +270,7 @@ def _context(arm: str, book, input_id: str, call) -> CommandContext:
         provenance=_provenance(page) if page is not None else None,
         input_id=field_of(page, input_id) if page is not None else None,
         correlation_id=field_of(page, "correlation_id") if page is not None else None,
-        recorded_at=call.recorded_at,
+        recorded_at=moment(call.recorded_at),
     )
 
 
@@ -304,6 +310,12 @@ class PageContext:
         if page.HasField("sequence"):
             sequence.CopyFrom(page.sequence)
         return cls(cover, sequence, field_of(page, "meta"))
+
+    @property
+    def recorded_at(self) -> datetime:
+        """When the event was recorded, in UTC."""
+        meta = self.meta
+        return moment(None if meta is None else field_of(meta, "recorded_at"))
 
 
 _CURRENT_PAGE: ContextVar[PageContext | None] = ContextVar(

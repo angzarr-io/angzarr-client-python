@@ -1,6 +1,7 @@
 """Fluent builders for commands and queries."""
 
 from collections.abc import Sequence
+from datetime import datetime
 from uuid import UUID as PyUUID
 
 from google.protobuf.any_pb2 import Any as ProtoAny
@@ -23,7 +24,7 @@ from ._pb import Sequence as SequenceProto
 from .client import CommandHandlerClient, QueryClient
 from .error_codes import codes
 from .errors import InvalidArgumentError
-from .helpers import parse_timestamp, uuid_to_proto
+from .helpers import temporal_by_time, uuid_to_proto
 
 
 class CommandBuilder:
@@ -195,21 +196,19 @@ class QueryBuilder:
         self._range = None
         return self
 
-    def as_of_time(self, rfc3339: str) -> "QueryBuilder":
-        """Query state as of a specific timestamp (RFC3339 format).
+    def as_of_time(self, moment: datetime) -> "QueryBuilder":
+        """Query state as of ``moment``.
 
         Last-selection-wins: clears any previously-set range selection.
 
-        A malformed ``rfc3339`` string raises ``InvalidTimestampError`` at
+        One without a zone raises ``InvalidTimestampError`` at
         once, not at ``build()``: a failure kept for ``build()`` would
         outlive a later last-call-wins setter (``as_of_sequence``) and
         raise for a selection no longer in force. Mirrors Rust's
         ``as_of_time(...) -> Result<Self>``, where the bad call
         short-circuits at the call site.
         """
-        ts = parse_timestamp(rfc3339)
-        self._temporal = TemporalQuery()
-        self._temporal.as_of_time.CopyFrom(ts)
+        self._temporal = temporal_by_time(moment)
         self._range = None
         return self
 

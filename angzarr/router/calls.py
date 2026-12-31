@@ -14,6 +14,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 
+from google.protobuf.timestamp_pb2 import Timestamp
+
 from ..proto.io.angzarr.v1 import types_pb2
 from .errors import CALL_NOT_WHOLE, CodedError, GrpcCode
 
@@ -69,7 +71,7 @@ class HandleCall:
     command: types_pb2.CommandBook
     history: History = field(default_factory=History)
     window: list = field(default_factory=list)
-    recorded_at: object | None = None
+    recorded_at: Timestamp | None = None
 
     @classmethod
     def gathered(cls, parts: Iterable) -> HandleCall:
@@ -98,7 +100,7 @@ class RecordCall:
 
     fact: types_pb2.ReferenceBook
     history: History = field(default_factory=History)
-    recorded_at: object | None = None
+    recorded_at: Timestamp | None = None
 
     @classmethod
     def gathered(cls, parts: Iterable) -> RecordCall:

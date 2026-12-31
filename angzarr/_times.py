@@ -4,8 +4,9 @@ have nanoseconds, Python's microseconds: what is finer is cut off."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
+from google.protobuf.duration_pb2 import Duration
 from google.protobuf.timestamp_pb2 import Timestamp
 
 #: The time of what carries none: the start of Unix time.
@@ -30,3 +31,15 @@ def timestamp(moment: datetime) -> Timestamp:
 def moment(held: Timestamp | None) -> datetime:
     """The time ``held`` is, in UTC; :data:`EPOCH` for none."""
     return EPOCH if held is None else held.ToDatetime(tzinfo=UTC)
+
+
+def duration(span: timedelta) -> Duration:
+    """``span`` on the wire."""
+    held = Duration()
+    held.FromTimedelta(span)
+    return held
+
+
+def span(held: Duration) -> timedelta:
+    """The span ``held`` is."""
+    return held.ToTimedelta()

@@ -207,24 +207,23 @@ class TestTypeUrlHelpers:
 class TestTimestampHelpers:
     """Tests for timestamp helper functions."""
 
-    def test_now_returns_timestamp(self) -> None:
-        """now returns a Timestamp with current time."""
+    def test_now_is_the_current_time_in_utc(self) -> None:
+        """now returns the current time, with its zone."""
         before = datetime.now(UTC)
         ts = now()
         after = datetime.now(UTC)
-        # Timestamp should be between before and after
-        ts_datetime = ts.ToDatetime(tzinfo=UTC)
-        assert before <= ts_datetime <= after
+        assert before <= ts <= after
+        assert ts.tzinfo is UTC
 
     def test_parse_timestamp_valid(self) -> None:
         """parse_timestamp parses valid RFC3339."""
         ts = parse_timestamp("2024-01-15T10:30:00Z")
-        assert ts.seconds > 0
+        assert ts == datetime(2024, 1, 15, 10, 30, tzinfo=UTC)
 
     def test_parse_timestamp_with_nanos(self) -> None:
-        """parse_timestamp handles nanoseconds."""
+        """parse_timestamp cuts what is finer than a microsecond."""
         ts = parse_timestamp("2024-01-15T10:30:00.123456789Z")
-        assert ts.nanos > 0
+        assert ts == datetime(2024, 1, 15, 10, 30, 0, 123_456, UTC)
 
     def test_parse_timestamp_invalid_raises(self) -> None:
         """parse_timestamp raises InvalidTimestampError for invalid input."""
@@ -359,7 +358,15 @@ class TestConstructionHelpers:
         """temporal_by_time creates time-based query."""
         ts = parse_timestamp("2024-01-15T10:30:00Z")
         tq = temporal_by_time(ts)
-        assert tq.as_of_time.seconds == ts.seconds
+        assert tq.as_of_time.ToJsonString() == "2024-01-15T10:30:00Z"
+
+    def test_temporal_by_a_time_without_a_zone_is_refused(self) -> None:
+        """Taken for UTC, the answer would be of another hour, and nothing
+        would say so."""
+        with pytest.raises(InvalidTimestampError) as refused:
+            temporal_by_time(datetime(2024, 1, 15, 10, 30))
+        assert refused.value.code == "TIME_WITHOUT_ZONE"
+        assert refused.value.details == {"time": "2024-01-15T10:30:00"}
 
 
 class TestAdditionalHelpers:

@@ -114,6 +114,10 @@ names another stream than it was sent to is refused
 Everything the CLI generates can be replaced by hand. The dispatch table
 is `angzarr.router`'s `AggregateDispatch`, `PolicyDispatch`,
 `ProjectorDispatch` or `ReactorDispatch`, filled in with its handlers.
+Times are `datetime` in UTC and `timedelta`, with microseconds: a context's
+`recorded_at` is one, and `to_timestamp`, `from_timestamp`, `to_duration` and
+`from_duration` (`angzarr.router`) take them to and from a message. A `datetime`
+without its zone is refused (`TIME_WITHOUT_ZONE`), by the clients too.
 Handlers are ordinary synchronous functions, run on the host's worker
 pool. An `async def` one, which nothing would await, is refused where it is
 registered (`FUNCTION_ASYNC`, naming it), and so is a fold or an applier that

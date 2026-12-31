@@ -66,6 +66,7 @@ from .errors import (
 )
 from .plain import answer_of, no_list_function, no_list_of, plain_function
 from .root import check_stream
+from .times import to_timestamp
 
 # A continuation step: run on the state with every earlier event of the
 # decision folded in, it answers an Emit (or a list of events) of its own.
@@ -246,7 +247,7 @@ class AggregateDispatch:
         for page in delivery.window:
             readable(page.serialization, page.event.type_url)
         ctx = command_context(delivery)
-        answer, state = self._decide(thunk, book.page.payload, delivery.history, ctx)
+        answer, state = self._decide(thunk, book.page.payload, delivery, ctx)
         response = cpb.HandleResponse(program_version=self.program_version)
         if isinstance(answer, Refused):
             response.refused.CopyFrom(answer.packed)
@@ -260,7 +261,7 @@ class AggregateDispatch:
         book = delivery.fact
         thunk = self._routed(self.facts, NO_FACT_HANDLER, book, delivery)
         ctx = fact_context(delivery)
-        answer, state = self._decide(thunk, book.page.payload, delivery.history, ctx)
+        answer, state = self._decide(thunk, book.page.payload, delivery, ctx)
         if isinstance(answer, Refused):
             raise answer.as_bug()
         return cpb.RecordResponse(
@@ -295,7 +296,8 @@ class AggregateDispatch:
         try:
             first = call(page, step, state, ctx)
             after = copy.deepcopy(state)
-            meta = ctx.event_meta(self.program_version)
+            at = to_timestamp(ctx.recorded_at)
+            meta = ctx.event_meta(self.program_version, at)
             self.rebuilder.apply_emitted(
                 after, first.events, ctx.cover, ctx.next_sequence, meta
             )
@@ -307,14 +309,14 @@ class AggregateDispatch:
         if again.then is not None:
             raise NotIdempotent(continued=True)
 
-    def _decide(self, thunk, payload, history: History, ctx: CommandContext):
+    def _decide(self, thunk, payload, delivery, ctx: CommandContext):
         """Rebuild the state, then run ``thunk`` and its Emit to its end as
         one decision. Answers (every step's events, or the Refused of the
         step that refused) beside the state with every accepted event
         folded in."""
-        state = self.rebuilder.rebuild(history)
-        cover = history.cover or ctx.cover
-        meta = ctx.event_meta(self.program_version)
+        state = self.rebuilder.rebuild(delivery.history)
+        cover = delivery.history.cover or ctx.cover
+        meta = ctx.event_meta(self.program_version, delivery.recorded_at)
         page = PageContext(ctx.cover)
         answered: list[any_pb2.Any] = []
         step: Step = lambda state, ctx: answer_of(thunk, payload, state, ctx)

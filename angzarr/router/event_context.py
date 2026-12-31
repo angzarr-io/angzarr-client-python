@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from .._times import EPOCH, moment
+from .._times import EPOCH
 from ..proto.io.angzarr.v1 import types_pb2
 from .calls import field_of, plain
 from .context import PageContext
@@ -65,13 +65,10 @@ class _EventContext:
     def of(cls, page: PageContext, **more) -> Self:
         """The context of the event at ``page``, and ``more`` of its fields."""
         meta = page.meta
-        recorded = correlation = None
-        if meta is not None:
-            recorded = field_of(meta, "recorded_at")
-            correlation = field_of(meta, "correlation_id")
+        correlation = None if meta is None else field_of(meta, "correlation_id")
         return cls(
             source_root=StreamRoot.of(page.cover),
-            recorded_at=moment(recorded),
+            recorded_at=page.recorded_at,
             correlation_id=uuid_of(correlation),
             meta=meta,
             **more,

@@ -15,6 +15,7 @@ from pytest_bdd import given, parsers, scenarios, then, when
 from angzarr._pb import EventBook, Query
 from angzarr.builder import QueryBuilder
 from angzarr.errors import InvalidTimestampError
+from angzarr.helpers import parse_timestamp
 
 scenarios("parity/client/query_builder.feature")
 
@@ -148,10 +149,9 @@ def _when_set_as_of_sequence(state: _World, seq: int) -> None:
 
 @when(parsers.parse('I set as_of_time to "{rfc3339}"'))
 def _when_set_as_of_time(state: _World, rfc3339: str) -> None:
-    # Audit #34: as_of_time now raises on bad input rather than deferring
-    # to build(); record the error here so the Then step still sees it.
+    # Bad input raises here, not at build(); record the error so the Then step still sees it.
     try:
-        state.builder = _ensure_builder(state).as_of_time(rfc3339)
+        state.builder = _ensure_builder(state).as_of_time(parse_timestamp(rfc3339))
     except Exception as e:  # noqa: BLE001
         state.build_error = e
         return
@@ -299,7 +299,8 @@ def _then_point_in_time_sequence(state: _World, expected: int) -> None:
 @then("the point_in_time should be the parsed timestamp")
 def _then_point_in_time_timestamp(state: _World) -> None:
     assert state.built is not None
-    assert state.built.temporal.HasField("as_of_time")
+    at = state.built.temporal.as_of_time
+    assert at.ToJsonString() == "2024-01-15T10:30:00Z"
 
 
 @then("query building should fail")

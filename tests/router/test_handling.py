@@ -13,6 +13,7 @@ never English, and when the input was accepted.
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime
 
 import pytest
 from google.protobuf import timestamp_pb2
@@ -348,11 +349,12 @@ def _accepted_at(world, at):
 
 @then(parsers.re(r'business code read "(?P<at>[^"]*)" as when its input was accepted'))
 def _read_accepted_at(world, at):
-    assert world.observed().recorded_at == _timestamp(at)
+    assert world.observed().recorded_at == datetime.fromisoformat(at)
 
 
 @then("business code read no clock of its own for it")
 def _read_no_clock(world):
     # The order fixtures read no clock: what business code read is the
     # delivery's acceptance time, exactly.
-    assert world.observed().recorded_at == world.recorded_at
+    accepted = world.recorded_at.ToDatetime(tzinfo=UTC)
+    assert world.observed().recorded_at == accepted

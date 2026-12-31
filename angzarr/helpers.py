@@ -7,6 +7,7 @@ either don't take a wrapped proto, take a primitive, or build a new
 proto from scratch.
 """
 
+from datetime import UTC, datetime
 from typing import TypeVar
 from uuid import UUID as PyUUID
 
@@ -14,6 +15,7 @@ from google.protobuf.any_pb2 import Any as ProtoAny
 from google.protobuf.message import Message
 from google.protobuf.timestamp_pb2 import Timestamp
 
+from . import _times
 from ._pb import (
     UUID,
     CommandBook,
@@ -24,6 +26,7 @@ from ._pb import (
     SequenceRange,
     TemporalQuery,
 )
+from .error_codes import codes
 from .errors import InvalidTimestampError
 
 # Type variable for generic message type
@@ -219,19 +222,18 @@ full_type_url = full_type_url_for
 # Timestamp helpers
 
 
-def now() -> Timestamp:
-    """Return the current time as a protobuf Timestamp."""
-    ts = Timestamp()
-    ts.GetCurrentTime()
-    return ts
+def now() -> datetime:
+    """The current time, in UTC."""
+    return datetime.now(UTC)
 
 
-def parse_timestamp(rfc3339: str) -> Timestamp:
-    """Parse an RFC3339 timestamp string."""
+def parse_timestamp(rfc3339: str) -> datetime:
+    """The time that an RFC 3339 text names, in UTC. What is finer than a
+    microsecond is cut off."""
     try:
         ts = Timestamp()
         ts.FromJsonString(rfc3339)
-        return ts
+        return _times.moment(ts)
     except ValueError as e:
         # protobuf's own text, a third party's, travels verbatim
         # (decision 14.37).
@@ -278,11 +280,15 @@ def temporal_by_sequence(seq: int) -> TemporalQuery:
     return TemporalQuery(as_of_sequence=Sequence(sequence=seq))
 
 
-def temporal_by_time(ts: Timestamp) -> TemporalQuery:
-    """Create a temporal selection as-of a timestamp."""
-    tq = TemporalQuery()
-    tq.as_of_time.CopyFrom(ts)
-    return tq
+def temporal_by_time(moment: datetime) -> TemporalQuery:
+    """Create a temporal selection as of ``moment``. One without a zone is
+    refused: :class:`~angzarr.errors.InvalidTimestampError`,
+    ``TIME_WITHOUT_ZONE``."""
+    if not _times.zoned(moment):
+        raise InvalidTimestampError(
+            codes.TIME_WITHOUT_ZONE, details={_times.TIME: moment.isoformat()}
+        )
+    return TemporalQuery(as_of_time=_times.timestamp(moment))
 
 
 def correlated_metadata(correlation_id: str | UUID | None) -> list[tuple[str, str]]:

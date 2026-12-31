@@ -18,19 +18,13 @@ from .._pb import (
     EventPage,
     Sequence,
 )
-from ..helpers import TYPE_URL_PREFIX
-from ..helpers import now as _now
+from .._times import timestamp
+from ..helpers import TYPE_URL_PREFIX, now
 
 
 def make_timestamp() -> Timestamp:
-    """Create a timestamp for now.
-
-    Alias for angzarr.helpers.now() for backwards compatibility.
-
-    Returns:
-        Current time as protobuf Timestamp
-    """
-    return _now()
+    """The current time on the wire, for a message built by hand."""
+    return timestamp(now())
 
 
 def pack_event(msg: Message) -> ProtoAny:
@@ -78,7 +72,7 @@ def make_event_page(
     return EventPage(
         event=event,
         sequence=Sequence(sequence=sequence),
-        meta=EventMeta(recorded_at=_now()),
+        meta=EventMeta(recorded_at=make_timestamp()),
     )
 
 

@@ -16,6 +16,7 @@ from __future__ import annotations
 import pathlib
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from google.protobuf import any_pb2, text_format, timestamp_pb2
 
@@ -577,7 +578,7 @@ class OrderObserved:
     handled: str
     item: str
     items: tuple[str, ...]
-    recorded_at: timestamp_pb2.Timestamp | None
+    recorded_at: datetime
 
 
 @dataclass(frozen=True)
