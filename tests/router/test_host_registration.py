@@ -43,7 +43,7 @@ def _tables():
 
 def _aggregate_host(**kwargs) -> ComponentHost:
     host = ComponentHost(Router(), **kwargs)
-    host.add_aggregate(*described(fx.counter_aggregate([]), host.rules_version))
+    host.add_aggregate(*described(fx.counter_aggregate([]), host.program_version))
     return host
 
 
@@ -53,7 +53,7 @@ def _describe(channel):
 
 
 def test_c0533_every_answer_reports_the_build_version(started):  # noqa: F811
-    channel = started(_aggregate_host(rules_version=BUILD_VERSION))
+    channel = started(_aggregate_host(program_version=BUILD_VERSION))
     stub = command_handler_pb2_grpc.CommandHandlerServiceStub(channel)
     answer = stub.Handle(fx.increase_command(1), timeout=5)
     assert answer.rules_version == BUILD_VERSION
@@ -62,7 +62,7 @@ def test_c0533_every_answer_reports_the_build_version(started):  # noqa: F811
 def test_c0962_a_process_managers_answer_reports_its_build_version(
     started,  # noqa: F811
 ):
-    host = ComponentHost(Router(), rules_version=BUILD_VERSION)
+    host = ComponentHost(Router(), program_version=BUILD_VERSION)
     host.add_process_manager(*described(fx.fulfillment_pm("", sends=False)))
     stub = process_manager_pb2_grpc.ProcessManagerServiceStub(started(host))
     answer = stub.React(fx.order_placed_delivery([0]), timeout=5)
@@ -73,9 +73,9 @@ def test_describe_answers_the_given_descriptor_unchanged(started):  # noqa: F811
     # Decision 14.42: the descriptor is generated (or given); the business
     # process answers Describe with it unchanged and checks nothing, so
     # even one naming another component and version stands.
-    given = describe(fx.counter_aggregate([]), rules_version="0.0.1")
+    given = describe(fx.counter_aggregate([]), program_version="0.0.1")
     given.name = "someone-else"
-    host = ComponentHost(Router(), rules_version=BUILD_VERSION)
+    host = ComponentHost(Router(), program_version=BUILD_VERSION)
     host.add_aggregate(fx.counter_aggregate([]), given)
     assert host.descriptor is given
     assert _describe(started(host)) == given
@@ -94,8 +94,8 @@ def test_a_component_is_registered_with_its_descriptor(kind):
 )
 def test_a_component_of_each_kind_is_registered_as_described(kind):
     table = _tables()[kind]
-    host = ComponentHost(Router(), rules_version=BUILD_VERSION)
-    descriptor = describe(table, rules_version=BUILD_VERSION)
+    host = ComponentHost(Router(), program_version=BUILD_VERSION)
+    descriptor = describe(table, program_version=BUILD_VERSION)
     getattr(host, f"add_{kind}")(table, descriptor)
     try:
         assert host.descriptor is descriptor
@@ -108,7 +108,7 @@ def test_a_host_with_no_component_has_no_descriptor():
 
 
 def test_component_service_is_served_first():
-    host = _aggregate_host(rules_version=BUILD_VERSION)
+    host = _aggregate_host(program_version=BUILD_VERSION)
     try:
         assert host.services[0] == COMPONENT_SERVICE
     finally:
@@ -116,8 +116,8 @@ def test_component_service_is_served_first():
 
 
 def test_a_table_with_its_own_version_keeps_it(started):  # noqa: F811
-    host = ComponentHost(Router(), rules_version=BUILD_VERSION)
-    table = fx.counter_aggregate([]).with_rules_version("9.9.9")
+    host = ComponentHost(Router(), program_version=BUILD_VERSION)
+    table = fx.counter_aggregate([]).with_program_version("9.9.9")
     host.add_aggregate(*described(table, "9.9.9"))
     stub = command_handler_pb2_grpc.CommandHandlerServiceStub(started(host))
     assert stub.Handle(fx.increase_command(1), timeout=5).rules_version == "9.9.9"
@@ -125,9 +125,9 @@ def test_a_table_with_its_own_version_keeps_it(started):  # noqa: F811
 
 def test_a_table_without_a_version_takes_the_hosts():
     table = fx.counter_aggregate([])
-    host = ComponentHost(Router(), rules_version=BUILD_VERSION)
+    host = ComponentHost(Router(), program_version=BUILD_VERSION)
     host.add_aggregate(table, types_pb2.ComponentDescriptor(name="counter"))
     try:
-        assert table.rules_version == BUILD_VERSION
+        assert table.program_version == BUILD_VERSION
     finally:
         host.stop()

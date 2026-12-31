@@ -94,7 +94,7 @@ def _fulfillment(seen: list | None = None) -> ProcessManagerDispatch:
         .on_event("orders.v1.OrderPlaced", placed)
         .on_event("orders.v1.ItemAdded", item_added)
         .on_refused(refused)
-        .with_rules_version("2.0.1")
+        .with_program_version("2.0.1")
     )
 
 

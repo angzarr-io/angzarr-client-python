@@ -29,7 +29,7 @@ from angzarr_client.proto.io.angzarr.v1 import types_pb2
 from angzarr_client.router import pack
 
 from . import contract as fx
-from .contract import TEST_RULES_VERSION
+from .contract import TEST_PROGRAM_VERSION
 from .gen import counter_pb2, order_pb2
 from .test_child import Child
 
@@ -75,7 +75,7 @@ def test_a_hand_written_child_is_described_and_served(kind, tmp_path):
             stub = component_pb2_grpc.ComponentServiceStub(channel)
             descriptor = stub.Describe(component_pb2.DescribeRequest(), timeout=10)
             assert descriptor.WhichOneof("kind") == kind
-            assert descriptor.rules_version == TEST_RULES_VERSION
+            assert descriptor.rules_version == TEST_PROGRAM_VERSION
             _call_kind_service(kind, channel)
         code, rest, err = child.finish()
         assert code == 0, err

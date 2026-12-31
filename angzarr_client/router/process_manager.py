@@ -95,7 +95,7 @@ class ProcessManagerDispatch:
     rebuilder: Rebuilder
     events: dict[str, PmEventThunk] = field(default_factory=dict)
     refused: PmRefusalThunk | None = None
-    rules_version: str = ""
+    program_version: str = ""
 
     kind = types_pb2.COMPONENT_KIND_PROCESS_MANAGER
 
@@ -112,9 +112,9 @@ class ProcessManagerDispatch:
         self.refused = thunk
         return self
 
-    def with_rules_version(self, version: str) -> ProcessManagerDispatch:
+    def with_program_version(self, version: str) -> ProcessManagerDispatch:
         """Set the build version reported on every answer."""
-        self.rules_version = version
+        self.program_version = version
         return self
 
     def react(self, request: cpb.ProcessManagerRequest) -> cpb.ProcessManagerResponse:
@@ -177,11 +177,11 @@ class ProcessManagerDispatch:
     ) -> None:
         """Fold ``reaction``'s events into the state, each seen as it will be
         persisted on the instance's stream (at its sequence on from the
-        history's head, with the trigger's correlation, the rules version
+        history's head, with the trigger's correlation, the program version
         and the acceptance instant it will carry), then add them and its
         outputs, each naming the trigger, to the answer."""
         events = [as_any(event) for event in reaction.events]
-        meta = types_pb2.EventMeta(rules_version=self.rules_version)
+        meta = types_pb2.EventMeta(rules_version=self.program_version)
         if trigger.meta is not None and trigger.meta.HasField("correlation_id"):
             meta.correlation_id.CopyFrom(trigger.meta.correlation_id)
         if recorded_at is not None:
@@ -197,10 +197,10 @@ class ProcessManagerDispatch:
 
     def _answer(self, answering: _Answering) -> cpb.ProcessManagerResponse:
         """The answer: the events, the state with them folded in and the
-        outputs, with the rules version."""
+        outputs, with the program version."""
         return cpb.ProcessManagerResponse(
             events=answering.events,
             state=pack(answering.state),
             outputs=answering.outputs,
-            rules_version=self.rules_version,
+            rules_version=self.program_version,
         )

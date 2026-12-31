@@ -45,7 +45,7 @@ class ProjectorDispatch:
     aggregates: list[str] = field(default_factory=list)
     events: dict[str, Applier] = field(default_factory=dict)
     finisher: FinishThunk | None = None
-    rules_version: str = ""
+    program_version: str = ""
 
     kind = types_pb2.COMPONENT_KIND_PROJECTOR
 
@@ -67,9 +67,9 @@ class ProjectorDispatch:
         self.finisher = thunk
         return self
 
-    def with_rules_version(self, version: str) -> ProjectorDispatch:
+    def with_program_version(self, version: str) -> ProjectorDispatch:
         """Set the build version the projector describes itself with."""
-        self.rules_version = version
+        self.program_version = version
         return self
 
     def project(self, request: cpb.ProjectRequest) -> cpb.ProjectResponse:

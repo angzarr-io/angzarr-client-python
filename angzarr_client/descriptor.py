@@ -8,12 +8,12 @@ from the dispatch table a hand-written component registers::
     from angzarr_client import ComponentHost, describe
 
     table = ProjectorDispatch("Totals", TotalsView).for_aggregates("alpha", "beta")
-    host = ComponentHost(rules_version=__version__)
-    host.add_projector(table, describe(table, rules_version=__version__))
+    host = ComponentHost(program_version=__version__)
+    host.add_projector(table, describe(table, program_version=__version__))
 
 The descriptor (``types.proto``, ``ComponentDescriptor``; decision 14.78)
-is its ``name``, its ``rules_version`` (the binary's build version, the one
-every answer reports) and one arm of its ``kind`` oneof:
+is its ``name``, its program version (``rules_version`` in the message: the
+binary's build version, the one every answer reports) and one arm of its ``kind`` oneof:
 
 - ``aggregate``: its ``aggregate``, its ``state`` (the state message's full
   name), its ``commands`` and ``facts`` (each with what its ``(command)`` or
@@ -192,14 +192,14 @@ class ProcessManagerDeclares:
 def describe(
     dispatch,
     *,
-    rules_version: str | None = None,
+    program_version: str | None = None,
     state_type=None,
     declares: ProcessManagerDeclares | None = None,
 ) -> types_pb2.ComponentDescriptor:
     """The ``ComponentDescriptor`` of ``dispatch``'s component (the module
     docstring says field by field).
 
-    - ``rules_version``: the build version; defaults to the table's own.
+    - ``program_version``: the build version; defaults to the table's own.
     - ``state_type`` (an aggregate or a process manager): the state message
       class, or its full name; defaults to the class the table's rebuilder
       makes.
@@ -214,7 +214,7 @@ def describe(
     descriptor = types_pb2.ComponentDescriptor(
         name=dispatch.name,
         rules_version=(
-            dispatch.rules_version if rules_version is None else rules_version
+            dispatch.program_version if program_version is None else program_version
         ),
     )
     if kind == _AGGREGATE:

@@ -31,8 +31,8 @@ from angzarr_client.router import (
     pack,
 )
 
-# The build version the hosts declare (ComponentHost(rules_version=...)).
-TEST_RULES_VERSION = "0.0.0+test"
+# The build version the hosts declare (ComponentHost(program_version=...)).
+TEST_PROGRAM_VERSION = "0.0.0+test"
 
 scenarios("parity/client/hosting.feature")
 
@@ -86,7 +86,7 @@ def world(tmp_path, monkeypatch):
 def _described(dispatch: AggregateDispatch) -> tuple:
     """``dispatch`` and the descriptor it registers with, built as a
     hand-written component builds it."""
-    return dispatch, describe(dispatch, rules_version=TEST_RULES_VERSION)
+    return dispatch, describe(dispatch, program_version=TEST_PROGRAM_VERSION)
 
 
 def _aggregate(
@@ -122,7 +122,7 @@ def _command(domain: str, text: str) -> command_handler_pb2.HandleRequest:
 def _new_host(
     world: _World, domain: str, block: bool = False, name: str | None = None
 ) -> ComponentHost:
-    world.host = ComponentHost(Router(), rules_version=TEST_RULES_VERSION)
+    world.host = ComponentHost(Router(), program_version=TEST_PROGRAM_VERSION)
     world.host.add_aggregate(
         *_described(_aggregate(world, domain, block=block, name=name))
     )
@@ -184,7 +184,7 @@ def _second_component(world: _World, name: str, domain: str) -> None:
 
 @given("a component host with no component registered")
 def _host_none(world: _World) -> None:
-    world.host = ComponentHost(Router(), rules_version=TEST_RULES_VERSION)
+    world.host = ComponentHost(Router(), program_version=TEST_PROGRAM_VERSION)
 
 
 @given(

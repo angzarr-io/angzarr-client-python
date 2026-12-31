@@ -27,7 +27,7 @@ from angzarr_client.child import run_child
 from angzarr_client.router import AggregateDispatch, Rebuilder, Router
 
 GATE_ENV = "ANGZARR_TEST_READINESS_GATE"
-RULES_VERSION = "0.0.0+test"
+PROGRAM_VERSION = "0.0.0+test"
 
 
 def _order() -> AggregateDispatch:
@@ -69,9 +69,9 @@ def _hold_readiness(host: ComponentHost, gate: pathlib.Path) -> None:
 
 def main() -> None:
     configure_logging()
-    host = ComponentHost(Router(), rules_version=RULES_VERSION)
+    host = ComponentHost(Router(), program_version=PROGRAM_VERSION)
     dispatch = _order()
-    host.add_aggregate(dispatch, describe(dispatch, rules_version=RULES_VERSION))
+    host.add_aggregate(dispatch, describe(dispatch, program_version=PROGRAM_VERSION))
     gate = os.environ.get(GATE_ENV)
     if gate:
         _hold_readiness(host, pathlib.Path(gate))

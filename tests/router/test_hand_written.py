@@ -53,8 +53,8 @@ def _describe_call(channel) -> types_pb2.ComponentDescriptor:
 @pytest.fixture
 def projector_channel(started):  # noqa: F811
     table = totals()
-    host = ComponentHost(rules_version=VERSION)
-    host.add_projector(table, describe(table, rules_version=VERSION))
+    host = ComponentHost(program_version=VERSION)
+    host.add_projector(table, describe(table, program_version=VERSION))
     return started(host)
 
 
@@ -93,8 +93,8 @@ def test_a_hand_written_projector_folds_nothing_of_another_aggregate(
 @pytest.fixture
 def policy_channel(started):  # noqa: F811
     table = reserving()
-    host = ComponentHost(rules_version=VERSION)
-    host.add_policy(table, describe(table, rules_version=VERSION))
+    host = ComponentHost(program_version=VERSION)
+    host.add_policy(table, describe(table, program_version=VERSION))
     return started(host)
 
 
@@ -138,10 +138,10 @@ def test_a_hand_written_policy_answers_a_refusal_with_outputs(policy_channel):
 @pytest.fixture
 def pm_channel(started):  # noqa: F811
     table = fulfilment()
-    host = ComponentHost(rules_version=VERSION)
+    host = ComponentHost(program_version=VERSION)
     host.add_process_manager(
         table,
-        describe(table, rules_version=VERSION, declares=fulfilment_declares()),
+        describe(table, program_version=VERSION, declares=fulfilment_declares()),
     )
     return started(host)
 

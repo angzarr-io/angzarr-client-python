@@ -50,7 +50,7 @@ from angzarr_client.router import (
 )
 
 from . import contract as fx
-from .contract import TEST_RULES_VERSION, described
+from .contract import TEST_PROGRAM_VERSION, described
 from .gen import counter_pb2
 
 _SERVING = health_pb2.HealthCheckResponse.SERVING
@@ -91,7 +91,7 @@ def _wait_serving(channel, service: str = "") -> None:
 
 
 def _counter_host(**kwargs) -> ComponentHost:
-    host = ComponentHost(Router(), rules_version=TEST_RULES_VERSION, **kwargs)
+    host = ComponentHost(Router(), program_version=TEST_PROGRAM_VERSION, **kwargs)
     host.add_aggregate(*described(fx.counter_aggregate([])))
     return host
 
@@ -123,7 +123,7 @@ def test_handle_returns_the_routers_answer(started):
         "test.counter.Increased",
         "test.counter.Increased",
     ]
-    assert answer.rules_version == TEST_RULES_VERSION
+    assert answer.rules_version == TEST_PROGRAM_VERSION
 
 
 def test_a_typed_refusal_travels_as_an_ok_answer(started):
@@ -156,7 +156,7 @@ def test_record_answers_a_fact_and_a_fact_without_a_handler_is_refused(started):
         stub.Record(fx.ledger_fact("Increased", 0), timeout=5)
     assert err.value.code() == grpc.StatusCode.INTERNAL
     assert _error_info(err.value).reason == "ANGZARR_REASON_NO_FACT_HANDLER"
-    ledger = ComponentHost(Router(), rules_version=TEST_RULES_VERSION)
+    ledger = ComponentHost(Router(), program_version=TEST_PROGRAM_VERSION)
     ledger.add_aggregate(*described(fx.ledger_aggregate([], [])))
     recorded = command_handler_pb2_grpc.CommandHandlerServiceStub(
         started(ledger)
@@ -174,7 +174,7 @@ def _policy_host(refusals: bool = False) -> ComponentHost:
     policy = fx.order_policy([])
     if refusals:
         policy.on_refused(lambda _c, _r, _ctx: [])
-    host = ComponentHost(Router(), rules_version=TEST_RULES_VERSION)
+    host = ComponentHost(Router(), program_version=TEST_PROGRAM_VERSION)
     host.add_policy(*described(policy))
     return host
 
@@ -213,7 +213,7 @@ def test_policy_without_a_refusal_callback_answers_its_reason(started):
 
 
 def _pm_host() -> ComponentHost:
-    host = ComponentHost(Router(), rules_version=TEST_RULES_VERSION)
+    host = ComponentHost(Router(), program_version=TEST_PROGRAM_VERSION)
     host.add_process_manager(*described(fx.fulfillment_pm("", sends=True)))
     return host
 
@@ -227,11 +227,11 @@ def test_a_process_manager_is_served_on_process_manager_service(started):
         "orders.v1.FulfillmentStarted"
     ]
     assert [o.cause.sequence for o in answer.outputs] == [3]
-    assert answer.rules_version == TEST_RULES_VERSION
+    assert answer.rules_version == TEST_PROGRAM_VERSION
 
 
 def test_projector_project_answers_the_projection(started):
-    host = ComponentHost(Router(), rules_version=TEST_RULES_VERSION)
+    host = ComponentHost(Router(), program_version=TEST_PROGRAM_VERSION)
     host.add_projector(*described(fx.counter_projector("counter")))
     stub = projector_pb2_grpc.ProjectorServiceStub(started(host))
     answer = stub.Project(fx.delivery("counter", 2), timeout=5)
@@ -273,7 +273,7 @@ def _raising(error: Exception):
 def _upcaster_host(upcaster: UpcasterDispatch) -> ComponentHost:
     """The counter's upcaster sidecar's host: the upcaster alone (decision
     14.39), part of the component named Counter."""
-    host = ComponentHost(Router(), rules_version=TEST_RULES_VERSION)
+    host = ComponentHost(Router(), program_version=TEST_PROGRAM_VERSION)
     return host.add_upcaster(upcaster, "Counter")
 
 
@@ -304,7 +304,7 @@ def test_an_upcaster_sidecar_describes_its_rules_under_its_component(started):
     described = component_pb2_grpc.ComponentServiceStub(channel).Describe(
         component_pb2.DescribeRequest(), timeout=5
     )
-    assert described == upcaster.descriptor("Counter", TEST_RULES_VERSION)
+    assert described == upcaster.descriptor("Counter", TEST_PROGRAM_VERSION)
     assert described.WhichOneof("kind") == "upcaster"
     assert [r.from_type for r in described.upcaster.rules] == [
         _LEGACY,
@@ -418,7 +418,7 @@ def test_services_are_the_component_then_its_kind_then_application_services():
     ],
 )
 def test_a_host_serves_its_one_component_kind(kind, service):
-    host = ComponentHost(Router(), rules_version=TEST_RULES_VERSION)
+    host = ComponentHost(Router(), program_version=TEST_PROGRAM_VERSION)
     getattr(host, f"add_{kind}")(*described(_TABLES[kind]()))
     try:
         assert host.services == [COMPONENT_SERVICE, service]
@@ -439,7 +439,7 @@ _TABLES = {
 def test_a_host_given_a_second_component_refuses_to_start(first, second):
     # C-0579: the second component is not hosted, and start() refuses,
     # naming both, before anything is served.
-    host = ComponentHost(Router(), rules_version=TEST_RULES_VERSION)
+    host = ComponentHost(Router(), program_version=TEST_PROGRAM_VERSION)
     first_table, second_table = _TABLES[first](), _TABLES[second]()
     getattr(host, f"add_{first}")(*described(first_table))
     getattr(host, f"add_{second}")(*described(second_table))
@@ -491,7 +491,7 @@ def test_stop_reports_not_serving_and_refuses_new_calls():
 
 
 def test_an_owned_router_is_closed_on_stop():
-    host = ComponentHost(rules_version=TEST_RULES_VERSION)
+    host = ComponentHost(program_version=TEST_PROGRAM_VERSION)
     host.add_aggregate(*described(fx.counter_aggregate([])))
     host.start("127.0.0.1:0")
     host.stop(grace=0)
@@ -502,7 +502,7 @@ def test_an_owned_router_is_closed_on_stop():
 
 def test_a_borrowed_router_stays_open_after_stop():
     router = Router()
-    host = ComponentHost(router, rules_version=TEST_RULES_VERSION)
+    host = ComponentHost(router, program_version=TEST_PROGRAM_VERSION)
     host.add_aggregate(*described(fx.counter_aggregate([])))
     host.start("127.0.0.1:0")
     host.stop(grace=0)
@@ -514,7 +514,7 @@ def test_a_borrowed_router_stays_open_after_stop():
 
 
 def test_stopping_an_unstarted_owning_host_closes_its_router():
-    host = ComponentHost(rules_version=TEST_RULES_VERSION)
+    host = ComponentHost(program_version=TEST_PROGRAM_VERSION)
     host.stop()
     assert host.wait(timeout=0)
     with pytest.raises(CodedError) as closed:

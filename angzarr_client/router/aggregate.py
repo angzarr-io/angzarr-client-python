@@ -183,7 +183,7 @@ class AggregateDispatch:
     rebuilder: Rebuilder
     commands: dict[str, CommandThunk] = field(default_factory=dict)
     facts: dict[str, FactThunk] = field(default_factory=dict)
-    rules_version: str = ""
+    program_version: str = ""
 
     kind = types_pb2.COMPONENT_KIND_AGGREGATE
 
@@ -202,9 +202,9 @@ class AggregateDispatch:
         self.facts[full_name] = thunk
         return self
 
-    def with_rules_version(self, version: str) -> AggregateDispatch:
+    def with_program_version(self, version: str) -> AggregateDispatch:
         """Set the build version reported on every answer."""
-        self.rules_version = version
+        self.program_version = version
         return self
 
     def handle(self, request: cpb.HandleRequest) -> cpb.HandleResponse:
@@ -216,7 +216,7 @@ class AggregateDispatch:
             raise unknown_type(UNKNOWN_COMMAND_TYPE, payload.type_url)
         ctx = command_context(request)
         answer, state = self._decide(thunk, payload, field_of(request, "history"), ctx)
-        response = cpb.HandleResponse(rules_version=self.rules_version)
+        response = cpb.HandleResponse(rules_version=self.program_version)
         if isinstance(answer, Refused):
             response.refused.CopyFrom(answer.packed)
         else:
@@ -235,7 +235,7 @@ class AggregateDispatch:
         answer, state = self._decide(thunk, payload, field_of(request, "history"), ctx)
         if isinstance(answer, Refused):
             raise answer.as_bug()
-        response = cpb.RecordResponse(rules_version=self.rules_version)
+        response = cpb.RecordResponse(rules_version=self.program_version)
         response.accepted.events.extend(answer)
         response.accepted.state.CopyFrom(pack(state))
         return response
@@ -253,7 +253,7 @@ class AggregateDispatch:
             first = _emit(call(page, step, state, ctx))
             after = copy.deepcopy(state)
             events = [as_any(event) for event in first.events]
-            meta = ctx.event_meta(self.rules_version)
+            meta = ctx.event_meta(self.program_version)
             self.rebuilder.apply_emitted(
                 after, events, ctx.cover, ctx.next_sequence, meta
             )
@@ -274,7 +274,7 @@ class AggregateDispatch:
         cover = (
             field_of(history, "cover") if history is not None else None
         ) or ctx.cover
-        meta = ctx.event_meta(self.rules_version)
+        meta = ctx.event_meta(self.program_version)
         page = PageContext(ctx.cover)
         answered: list[any_pb2.Any] = []
         step: Step = lambda state, ctx: thunk(payload, state, ctx)

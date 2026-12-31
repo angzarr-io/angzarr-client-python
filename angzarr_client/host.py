@@ -13,7 +13,7 @@ optionally, its own gRPC services; the host exposes:
   generated for the component, given with it, unchanged (decision 14.42).
   The coordinator pulls it and checks it; the host never calls its
   coordinator and checks no descriptor. The component carries the
-  binary's build version, given as ``ComponentHost(rules_version=...)``;
+  binary's build version, given as ``ComponentHost(program_version=...)``;
 - the component's kind service (``io.angzarr.component.v1``, decision
   14.118): ``CommandHandlerService`` (an aggregate: Handle a command,
   Record a fact; decision 14.121), ``PolicyService`` (React and
@@ -27,7 +27,7 @@ over its rules, ``ComponentService`` and health, and nothing else. Its
 Describe answers the descriptor's upcaster arm (decision 14.155;
 angzarr-project ``docs/design/upcasting.md`` §8), which the host builds
 from the rules registered with it when it starts, naming the component the
-upcaster is part of under the host's ``rules_version``; business code never
+upcaster is part of under the host's ``program_version``; business code never
 writes it. A host given a component and an upcaster refuses to start
 (``ANGZARR_REASON_UPCASTER_WITH_COMPONENT``).
 
@@ -267,7 +267,7 @@ class ComponentHost:
 
     ``router`` defaults to a new :class:`angzarr_client.router.Router`, which
     the host then closes on :meth:`stop`. ``max_workers`` bounds concurrent
-    dispatches (router dispatch blocks on handler code). ``rules_version`` is the business binary's full build version
+    dispatches (router dispatch blocks on handler code). ``program_version`` is the business binary's full build version
     (``__version__`` from the module ``versionator output emit python``
     writes): it is stamped on the hosted table unless it declares its own,
     so every answer and the component's description carry it. The
@@ -278,7 +278,7 @@ class ComponentHost:
         self,
         router=None,
         *,
-        rules_version: str = "",
+        program_version: str = "",
         max_workers: int = 16,
         logger=None,
     ) -> None:
@@ -290,7 +290,7 @@ class ComponentHost:
         else:
             self._owns_router = False
         self.router = router
-        self.rules_version = rules_version
+        self.program_version = program_version
         self._max_workers = max_workers
         self._log = logger if logger is not None else structlog.get_logger(__name__)
         # The one component's kind service, once registered.
@@ -366,8 +366,8 @@ class ComponentHost:
     def _versioned(self, dispatch):
         """``dispatch`` with the host's build version, unless it declares
         its own."""
-        if self.rules_version and not getattr(dispatch, "rules_version", ""):
-            dispatch.rules_version = self.rules_version
+        if self.program_version and not getattr(dispatch, "program_version", ""):
+            dispatch.program_version = self.program_version
         return dispatch
 
     def add_upcaster(self, upcaster: UpcasterDispatch, component: str) -> ComponentHost:
@@ -377,7 +377,7 @@ class ComponentHost:
         Describe answers the upcaster arm the host builds from the rules
         registered by the time it starts
         (:meth:`~angzarr_client.router.UpcasterDispatch.descriptor`, under
-        the host's ``rules_version``; decision 14.155). Its component's
+        the host's ``program_version``; decision 14.155). Its component's
         coordinator calls it; a host given a component too refuses to start
         (``ANGZARR_REASON_UPCASTER_WITH_COMPONENT``)."""
         self._upcaster = upcaster
@@ -433,7 +433,7 @@ class ComponentHost:
             raise ConfigurationError(codes.HOST_ALREADY_STARTED)
         if self._upcaster is not None:
             self.descriptor = self._upcaster.descriptor(
-                self._upcaster_component, self.rules_version
+                self._upcaster_component, self.program_version
             )
         if address is None:
             _transport, address = get_transport_config()

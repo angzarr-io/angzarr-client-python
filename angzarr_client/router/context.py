@@ -151,16 +151,16 @@ class CommandContext:
     recorded_at: object | None = None
     window: list = field(default_factory=list)
 
-    def event_meta(self, rules_version: str) -> types_pb2.EventMeta:
+    def event_meta(self, program_version: str) -> types_pb2.EventMeta:
         """The metadata every event of this decision is stamped with
-        (types.proto, EventMeta), under ``rules_version``: its causation, the
+        (types.proto, EventMeta), under ``program_version``: its causation, the
         input's arm with its id and its provenance, a client's without its
         Handling, which is never persisted (decisions 14.102 and 14.127);
         its correlation; and the instant it is recorded at. The coordinator
         stamps the events it keeps with it; the router folds the decision's
         own events with it, so an applier reads at decide time what replay
         hands it."""
-        meta = types_pb2.EventMeta(rules_version=rules_version)
+        meta = types_pb2.EventMeta(rules_version=program_version)
         if self.arm == "fact":
             cause = meta.fact
             if self.input_id is not None:

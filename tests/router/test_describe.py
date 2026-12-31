@@ -35,7 +35,7 @@ VERSION = "1.4.2+build.7"
 
 
 def test_an_aggregate_lists_its_commands_with_their_options_and_every_event():
-    described = describe(fx.counter_aggregate([]), rules_version=VERSION)
+    described = describe(fx.counter_aggregate([]), program_version=VERSION)
     assert described == types_pb2.ComponentDescriptor(
         name="counter",
         rules_version=VERSION,
@@ -58,7 +58,7 @@ def test_an_aggregate_lists_its_commands_with_their_options_and_every_event():
 def test_an_aggregates_facts_are_listed_and_their_emits_are_events():
     # The ledger records the fact Increased: a fact with no (fact) option
     # is described by name alone, and every event appears once.
-    described = describe(fx.ledger_aggregate([], []), rules_version=VERSION)
+    described = describe(fx.ledger_aggregate([], []), program_version=VERSION)
     assert [f.type_name for f in described.aggregate.facts] == [
         "test.counter.Increased"
     ]
@@ -70,7 +70,7 @@ def test_an_aggregates_facts_are_listed_and_their_emits_are_events():
 def test_a_process_manager_takes_what_its_table_does_not_hold():
     described = describe(
         fx.fulfillment_pm("", sends=True),
-        rules_version=VERSION,
+        program_version=VERSION,
         declares=ProcessManagerDeclares(
             input_aggregates=["order"],
             starting_types=[
@@ -108,7 +108,7 @@ def test_a_policy_has_its_sources_its_one_destination_and_what_it_sends():
         .on_event("payment", "orders.v1.PriceMoved", lambda _e, _c: [])
         .sending("orders.v1.ReserveStock", "orders.v1.StockHoldRequested")
     )
-    assert describe(policy, rules_version=VERSION) == types_pb2.ComponentDescriptor(
+    assert describe(policy, program_version=VERSION) == types_pb2.ComponentDescriptor(
         name="order-fulfillment",
         rules_version=VERSION,
         policy=types_pb2.PolicyDescriptor(
@@ -122,7 +122,7 @@ def test_a_policy_has_its_sources_its_one_destination_and_what_it_sends():
 
 def test_a_projector_has_each_aggregate_it_reads():
     projector = fx.counter_projector("counter", "ledger", "order")
-    assert describe(projector, rules_version=VERSION) == (
+    assert describe(projector, program_version=VERSION) == (
         types_pb2.ComponentDescriptor(
             name="counter-projector",
             rules_version=VERSION,
@@ -135,16 +135,16 @@ def test_a_projector_has_each_aggregate_it_reads():
 
 def test_a_table_of_no_known_kind_is_not_described():
     with pytest.raises(TypeError, match="not a component's dispatch table"):
-        describe(object(), rules_version=VERSION)
+        describe(object(), program_version=VERSION)
 
 
 # --- the defaults ---------------------------------------------------------------
 
 
-def test_the_rules_version_defaults_to_the_tables_own():
-    table = fx.counter_aggregate([]).with_rules_version("9.9.9")
+def test_the_program_version_defaults_to_the_tables_own():
+    table = fx.counter_aggregate([]).with_program_version("9.9.9")
     assert describe(table).rules_version == "9.9.9"
-    assert describe(table, rules_version=VERSION).rules_version == VERSION
+    assert describe(table, program_version=VERSION).rules_version == VERSION
 
 
 def test_the_state_type_may_be_named_by_class_or_by_full_name():
@@ -226,7 +226,7 @@ def test_a_messages_options_are_described_as_its_proto_declares_them():
         .on_command("test.describe.Place", lambda _c, _s, _x: [])
         .on_fact("test.describe.Arrived", lambda _f, _s, _x: [])
     )
-    described = describe(table, rules_version=VERSION).aggregate
+    described = describe(table, program_version=VERSION).aggregate
     assert list(described.commands) == [
         types_pb2.CommandDescriptor(
             type_name="test.describe.Place",

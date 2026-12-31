@@ -10,12 +10,12 @@ from angzarr_client import ComponentHost, configure_logging
 from angzarr_client.child import run_child
 from angzarr_client.router import Router
 
-from .contract import TEST_RULES_VERSION, counter_aggregate, described
+from .contract import TEST_PROGRAM_VERSION, counter_aggregate, described
 
 
 def main() -> None:
     configure_logging()
-    host = ComponentHost(Router(), rules_version=TEST_RULES_VERSION)
+    host = ComponentHost(Router(), program_version=TEST_PROGRAM_VERSION)
     host.add_aggregate(*described(counter_aggregate([])))
     run_child(host)
 

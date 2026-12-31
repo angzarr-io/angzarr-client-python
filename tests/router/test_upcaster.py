@@ -287,7 +287,7 @@ def test_an_upcaster_is_of_the_upcaster_kind_and_describe_refuses_it():
     # Decision 14.155: an upcaster is COMPONENT_KIND_UPCASTER, a sidecar's
     # kind. describe() builds a business process's descriptor, named for
     # the table; an upcaster's must name its component instead, so it is
-    # built by descriptor(component, rules_version) alone.
+    # built by descriptor(component, program_version) alone.
     u = order_upcaster()
     assert u.kind == types_pb2.COMPONENT_KIND_UPCASTER
     with pytest.raises(TypeError):

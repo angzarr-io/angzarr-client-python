@@ -191,7 +191,7 @@ def _failure(text: str) -> fx.Fails:
 
 @given(parsers.re(r'an "order" business binary built as version "(?P<version>[^"]*)"'))
 def _order_binary(world, version):
-    world.behaviour.rules_version = version
+    world.behaviour.program_version = version
 
 
 @given(
@@ -522,7 +522,7 @@ def _one_item_added(world, item):
 @then("the answer carries no cover, no sequence, no command id and no event metadata")
 def _no_coordinator_fields(world):
     # An accepted answer is the events as payloads and the state, beside the
-    # rules version: it has no field for anything the coordinator stamps.
+    # program version: it has no field for anything the coordinator stamps.
     accepted = world.accepted()
     assert {f.name for f in accepted.DESCRIPTOR.fields} == {"events", "state"}
     for event in accepted.events:

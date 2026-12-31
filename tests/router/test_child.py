@@ -33,7 +33,7 @@ from angzarr_client.proto.io.angzarr.component.v1 import (
 )
 
 from . import contract as fx
-from .contract import TEST_RULES_VERSION
+from .contract import TEST_PROGRAM_VERSION
 
 REPO = Path(__file__).resolve().parents[2]
 STARTUP_TIMEOUT = 30
@@ -107,7 +107,7 @@ def test_the_child_serves_describe_over_the_socket(child):
         descriptor = stub.Describe(component_pb2.DescribeRequest(), timeout=10)
     assert descriptor.name == "counter"
     assert descriptor.WhichOneof("kind") == "aggregate"
-    assert descriptor.rules_version == TEST_RULES_VERSION
+    assert descriptor.rules_version == TEST_PROGRAM_VERSION
 
 
 def test_the_child_serves_handle_over_the_socket(child):
@@ -118,7 +118,7 @@ def test_the_child_serves_handle_over_the_socket(child):
         "test.counter.Increased",
         "test.counter.Increased",
     ]
-    assert answer.rules_version == TEST_RULES_VERSION
+    assert answer.rules_version == TEST_PROGRAM_VERSION
 
 
 @pytest.mark.parametrize("how", ["stdin", "sigterm"])

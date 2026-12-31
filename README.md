@@ -59,7 +59,7 @@ from myapp._gen.my.v1.thing_aggregate_angzarr import new_thing_aggregate_dispatc
 from myapp.logic_impl import ThingLogicImpl
 
 configure_logging()
-host = ComponentHost(rules_version=__version__)
+host = ComponentHost(program_version=__version__)
 host.add_aggregate(new_thing_aggregate_dispatch(ThingLogicImpl()), DESCRIPTOR)
 # An application's own gRPC service, served and health-reported alongside:
 # host.add_service(add_MyQueryServiceServicer_to_server, MyQueryServicer(), "my.v1.MyQueryService")
@@ -81,9 +81,9 @@ component's sidecar, a process of its own (decision 14.39): a host given
 only `add_upcaster` serves `UpcasterService`, `ComponentService` and
 health (see "An upcaster sidecar" below).
 
-`rules_version` is the binary's full build version: every answer of the
+`program_version` is the binary's full build version: every answer of the
 hosted component reports it, unless its table carries its own
-(`with_rules_version`). The host always serves
+(`with_program_version`). The host always serves
 `ComponentService.Describe`, answered with the descriptor it was given,
 unchanged (an upcaster sidecar's, the one it builds from the rules); the
 coordinator pulls it and judges it, and the host checks nothing. The transport comes from the environment: `TRANSPORT_TYPE=tcp`
@@ -136,8 +136,8 @@ totals = (
     .on_event("my.v1.Increased", add_one)
     .finish(lambda view, book: view)
 )
-host = ComponentHost(rules_version=__version__)
-host.add_projector(totals, describe(totals, rules_version=__version__))
+host = ComponentHost(program_version=__version__)
+host.add_projector(totals, describe(totals, program_version=__version__))
 
 # A policy: its source aggregate per handler, its one output aggregate, and
 # what it sends. A handler is (event, ctx) and returns its outputs, each a
@@ -156,12 +156,13 @@ reserve = (
 # descriptor's, given to describe.
 fulfil = ProcessManagerDispatch("fulfilment", "fulfilment", Rebuilder(FulfilmentState)).on_event(
     "my.v1.OrderPlaced", lambda event, state, ctx: Reaction(events=[Started()], outputs=[...]))
-describe(fulfil, rules_version=__version__, declares=ProcessManagerDeclares(
+describe(fulfil, program_version=__version__, declares=ProcessManagerDeclares(
     input_aggregates=["order"], starting_types=[OrderPlaced], sends=[Reserve]))
 ```
 
 The `ComponentDescriptor` (angzarr-project `types.proto`) is its `name`,
-its `rules_version` and one arm of its `kind`:
+its program version (the message field `rules_version`, as the spec that the
+submodule pins names it) and one arm of its `kind`:
 
 | arm | what `describe` fills it with |
 |---|---|
@@ -228,7 +229,7 @@ upcaster = (
     .rule("my.v1.Increased", ["my.v2.Increased"], lambda old: v2_from(old))
     .split_rule("my.v1.Batch", ["my.v2.Increased"], lambda old: parts_of(old))
 )
-host = ComponentHost(rules_version=__version__)
+host = ComponentHost(program_version=__version__)
 host.add_upcaster(upcaster, "Counter")   # the name of the component it is part of
 host.run()
 ```
@@ -246,7 +247,7 @@ source type.
 The sidecar's `ComponentService.Describe` answers the descriptor's
 upcaster arm (decision 14.155), which the host builds when it starts from
 the rules registered by then (`UpcasterDispatch.descriptor`): the
-component's name, the host's `rules_version`, the aggregate and each
+component's name, the host's `program_version`, the aggregate and each
 rule's `from_type` and `to_types`. The coordinator checks it against its
 component and calls the sidecar only for payloads a rule takes.
 

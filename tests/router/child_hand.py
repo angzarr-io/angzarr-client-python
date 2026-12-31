@@ -14,7 +14,7 @@ import sys
 from angzarr_client import ComponentHost, configure_logging, describe
 from angzarr_client.child import run_child
 
-from .contract import TEST_RULES_VERSION, counter_aggregate
+from .contract import TEST_PROGRAM_VERSION, counter_aggregate
 from .hand import fulfilment, fulfilment_declares, reserving, totals
 
 
@@ -27,8 +27,10 @@ def host(kind: str) -> ComponentHost:
         "projector": totals,
     }[kind]()
     declares = fulfilment_declares() if kind == "process_manager" else None
-    descriptor = describe(table, rules_version=TEST_RULES_VERSION, declares=declares)
-    host = ComponentHost(rules_version=TEST_RULES_VERSION)
+    descriptor = describe(
+        table, program_version=TEST_PROGRAM_VERSION, declares=declares
+    )
+    host = ComponentHost(program_version=TEST_PROGRAM_VERSION)
     return getattr(host, f"add_{kind}")(table, descriptor)
 
 

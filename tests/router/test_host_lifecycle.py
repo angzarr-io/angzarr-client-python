@@ -45,12 +45,12 @@ from angzarr_client.proto.io.angzarr.v1 import types_pb2
 from angzarr_client.router import CodedError, GrpcCode, Router
 
 from . import contract as fx
-from .contract import TEST_RULES_VERSION, described
+from .contract import TEST_PROGRAM_VERSION, described
 from .test_host import _counter_host, _error_info, _increased_book, _wait_serving
 
 # The descriptor a scripted component registers with.
 _DESCRIPTOR = types_pb2.ComponentDescriptor(
-    name="Scripted", rules_version=TEST_RULES_VERSION
+    name="Scripted", rules_version=TEST_PROGRAM_VERSION
 )
 _SERVING = health_pb2.HealthCheckResponse.SERVING
 _NOT_SERVING = health_pb2.HealthCheckResponse.NOT_SERVING
@@ -197,7 +197,7 @@ def hosts():
 
 def _aggregate_host(answer, **kwargs) -> tuple[ComponentHost, _ScriptedRouter]:
     router = _ScriptedRouter(answer)
-    host = ComponentHost(router, rules_version=TEST_RULES_VERSION, **kwargs)
+    host = ComponentHost(router, program_version=TEST_PROGRAM_VERSION, **kwargs)
     host.add_aggregate(SimpleNamespace(domain="counter"), _DESCRIPTOR)
     return host, router
 
@@ -448,7 +448,7 @@ _CALLS = {
 @pytest.mark.parametrize("call", sorted(_CALLS))
 def test_every_rpc_reports_a_coded_router_failure_as_its_status(hosts, call):
     kind, invoke = _CALLS[call]
-    host = ComponentHost(_ScriptedRouter(_fail), rules_version=TEST_RULES_VERSION)
+    host = ComponentHost(_ScriptedRouter(_fail), program_version=TEST_PROGRAM_VERSION)
     _register(kind, host)
     channel = hosts(host)
     with pytest.raises(grpc.RpcError) as err:
@@ -469,7 +469,7 @@ def test_an_unimplemented_dispatch_is_reported_not_acknowledged(hosts, kind):
     def answer(_kind, *args):
         raise _UNIMPLEMENTED
 
-    host = ComponentHost(_ScriptedRouter(answer), rules_version=TEST_RULES_VERSION)
+    host = ComponentHost(_ScriptedRouter(answer), program_version=TEST_PROGRAM_VERSION)
     _register(kind, host)
     channel = hosts(host)
     with pytest.raises(grpc.RpcError) as err:
@@ -486,7 +486,7 @@ def test_an_unimplemented_dispatch_is_reported_not_acknowledged(hosts, kind):
 
 
 def test_a_policy_answers_no_output_to_an_event_it_does_not_consume(hosts):
-    host = ComponentHost(Router(), rules_version=TEST_RULES_VERSION)
+    host = ComponentHost(Router(), program_version=TEST_PROGRAM_VERSION)
     host.add_policy(*described(fx.order_policy([])))
     stub = policy_pb2_grpc.PolicyServiceStub(hosts(host))
     book = _increased_book("elsewhere")
@@ -585,7 +585,7 @@ def fast_probes(monkeypatch):
 
 
 def _policy_host() -> ComponentHost:
-    host = ComponentHost(Router(), rules_version=TEST_RULES_VERSION)
+    host = ComponentHost(Router(), program_version=TEST_PROGRAM_VERSION)
     host.add_policy(*described(fx.order_policy([])))
     return host
 
@@ -595,7 +595,9 @@ def test_the_host_takes_no_sync_output_domains():
     # no command-target supervision.
     with pytest.raises(TypeError):
         ComponentHost(
-            Router(), rules_version=TEST_RULES_VERSION, sync_output_domains=["orders"]
+            Router(),
+            program_version=TEST_PROGRAM_VERSION,
+            sync_output_domains=["orders"],
         )
 
 
@@ -748,7 +750,7 @@ def test_run_honours_a_signal_that_arrives_while_the_host_is_starting():
 def test_run_with_a_failing_start_raises_and_restores_the_signal_handlers():
     previous = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGINT)}
     logger = _RecordingLogger()
-    host = ComponentHost(rules_version=TEST_RULES_VERSION, logger=logger)
+    host = ComponentHost(program_version=TEST_PROGRAM_VERSION, logger=logger)
     with pytest.raises(ConfigurationError):
         host.run("127.0.0.1:0")
     assert {sig: signal.getsignal(sig) for sig in previous} == previous

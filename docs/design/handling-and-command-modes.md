@@ -21,7 +21,7 @@ symbol makes its test pass, and the XPASS then fails the run until the
 marker is removed.
 
 - `tests/router/test_handling_proposal.py`
-- `tests/router/test_rules_version_proposal.py`
+- `tests/router/test_program_version_proposal.py`
 - `tests/test_sender_api_proposal.py`
 - The client feature scenarios this API unblocks, which are strict xfails in
   `tests/client/conftest.py`:
@@ -62,7 +62,7 @@ would need the CLI's template model to carry each state's conflict units.
 Until it does, `changed` is hand-written, as the router's own conformance
 fixture does. See "Open" below.
 
-## 2. The rules version: baked in at build
+## 2. The program version: baked in at build
 
 The business binary's full version is baked in at build. versionator
 generates a `_version.py` that the build writes and the package imports:
@@ -77,20 +77,20 @@ hosts. Co-hosted components share one binary, so they share one version
 
 | Symbol | Meaning |
 |---|---|
-| `ComponentHost(router=None, *, rules_version: str, ...)` | Applies `rules_version` to every `add_*` table that has none of its own (`with_rules_version`, already in the port). |
-| Readiness check | The host does not check the version: the coordinator validates the descriptor it pulls (decision 14.42) and refuses a component with none as `COORDINATOR_REASON_MISSING_RULES_VERSION` (decision 14.6), a readiness refusal. |
+| `ComponentHost(router=None, *, program_version: str, ...)` | Applies `program_version` to every `add_*` table that has none of its own (`with_program_version`, already in the port). |
+| Readiness check | The host does not check the version: the coordinator validates the descriptor it pulls (decision 14.42) and refuses a component with none as `COORDINATOR_REASON_MISSING_PROGRAM_VERSION` (decision 14.6), a readiness refusal. |
 
 ```python
 from mypkg._version import __version__
 
-host = ComponentHost(rules_version=__version__)
+host = ComponentHost(program_version=__version__)
 host.add_aggregate(new_order_aggregate_dispatch(OrderAggregate()))
 host.run()
 ```
 
-`with_rules_version(version)` on each dispatch table (`AggregateDispatch`,
+`with_program_version(version)` on each dispatch table (`AggregateDispatch`,
 `PolicyDispatch`, `ProcessManagerDispatch`, `ProjectorDispatch`) is already
-part of the port. It mirrors Rust `with_rules_version` and is how
+part of the port. It mirrors Rust `with_program_version` and is how
 `ComponentHost` would apply the version.
 
 ## 3. Senders: Handling and the command mode
@@ -134,12 +134,12 @@ or on a reaction command, and the builder does not duplicate that check.
 - **A `Handling` object passed to `execute()`.** Handling belongs to the
   `CommandBook`, which the builder builds, and it is never a call-level
   choice. Setting it from the builder keeps `build()` the whole request.
-- **The rules version read from the installed distribution's metadata**
+- **The program version read from the installed distribution's metadata**
   (`importlib.metadata.version`). That is the library's version, not the
   business binary's. versionator's emitted module is the build value
   decision 14.1 asks for.
-- **A `rules_version` per dispatch table only.** That is still available
-  (`with_rules_version`), but it would let co-hosted components disagree,
+- **A `program_version` per dispatch table only.** That is still available
+  (`with_program_version`), but it would let co-hosted components disagree,
   and the router reports one version for co-hosted process managers.
 - **A Python-side COMMUTATIVE resolver.** Rejected in the router's design:
   the overlap rule exists once, in Rust. Python supplies only
@@ -152,9 +152,9 @@ or on a reaction command, and the builder does not duplicate that check.
 - **Codegen (CLI seam).** Two items depend on what the angzarr CLI gives
   the templates.
   - Generating `changed()` needs the conflict units in the template model.
-  - Threading `rules_version` through `register_<component>(router,
-    handler, *, rules_version)` needs only a template change in this
-    repository. It is still deferred, because `ComponentHost(rules_version=)`
+  - Threading `program_version` through `register_<component>(router,
+    handler, *, program_version)` needs only a template change in this
+    repository. It is still deferred, because `ComponentHost(program_version=)`
     covers hosting without it.
 - **Mirroring Rust.** This proposal should match client-rust's sender API
   name for name: `CommandMode`, its variant names, `with_expected_sequence`

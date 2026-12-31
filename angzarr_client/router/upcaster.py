@@ -141,11 +141,11 @@ class UpcasterDispatch:
         return self
 
     def descriptor(
-        self, component: str, rules_version: str
+        self, component: str, program_version: str
     ) -> types_pb2.ComponentDescriptor:
         """Its description (decision 14.155), as the sidecar answers
         ``ComponentService.Describe``: the upcaster arm of ``component``,
-        the business process it is part of, under ``rules_version``, its
+        the business process it is part of, under ``program_version``, its
         aggregate and each rule's type and produced types, by type."""
         rules = [
             types_pb2.UpcastRule(from_type=from_type, to_types=rule.to_types)
@@ -153,7 +153,7 @@ class UpcasterDispatch:
         ]
         return types_pb2.ComponentDescriptor(
             name=component,
-            rules_version=rules_version,
+            rules_version=program_version,
             upcaster=types_pb2.UpcasterDescriptor(
                 aggregate=self._aggregate, rules=rules
             ),

@@ -380,15 +380,15 @@ def policy_event_source(full_name: str, sequence: int) -> policy_pb2.ReactReques
 
 
 def full_meta(
-    command_label: str, correlation: str, fact: str, rules_version: str, second: int
+    command_label: str, correlation: str, fact: str, program_version: str, second: int
 ) -> types_pb2.EventMeta:
     """An event's metadata, every field set: caused by the fact whose id is
     ``command_label``'s UUID and whose external id is ``fact``, in
-    ``correlation``, under ``rules_version``, recorded at ``second``."""
+    ``correlation``, under ``program_version``, recorded at ``second``."""
     meta = types_pb2.EventMeta(
         correlation_id=uuid_of(correlation),
         recorded_at=timestamp_pb2.Timestamp(seconds=second),
-        rules_version=rules_version,
+        rules_version=program_version,
     )
     meta.fact.fact_id.CopyFrom(uuid_of(command_label))
     meta.fact.external.external_id = fact
@@ -533,7 +533,7 @@ class OrderBehaviour:
     "observe", "fails", "chain"), and the fact handler's ("recorded",
     "delivered_note", "fails")."""
 
-    rules_version: str = ""
+    program_version: str = ""
     fails: Fails | None = None
     returns: str = "item_added"
     step_fails: Fails | None = None
@@ -656,7 +656,7 @@ def order_aggregate(behaviour: OrderBehaviour, seen: list) -> AggregateDispatch:
 
     return (
         AggregateDispatch("order", "order", order_rebuilder())
-        .with_rules_version(behaviour.rules_version)
+        .with_program_version(behaviour.program_version)
         .on_command(fq(order_pb2.AddItem), add_item)
         .on_command(fq(order_pb2.Acknowledge), lambda _c, _s, _x: Emit())
         .on_fact(fq(order_pb2.ItemDelivered), item_delivered)
@@ -715,14 +715,14 @@ def order_fact(name: str, item: str, history=()) -> handler_pb2.RecordRequest:
     return request
 
 
-def order_snapshot(items, rules_version: str) -> types_pb2.Snapshot:
+def order_snapshot(items, program_version: str) -> types_pb2.Snapshot:
     """A delivered snapshot of OrderState holding ``items``, recorded under
-    ``rules_version`` (which the router never judges)."""
+    ``program_version`` (which the router never judges)."""
     state = order_pb2.OrderState()
     for item in items:
         state.items[item] = 1
     return types_pb2.Snapshot(
-        sequence=seq(0), state=pack(state), rules_version=rules_version
+        sequence=seq(0), state=pack(state), rules_version=program_version
     )
 
 
@@ -738,7 +738,7 @@ def read_order_state(image: any_pb2.Any) -> tuple:
     )
 
 
-def fulfillment_pm(rules_version: str, sends: bool) -> ProcessManagerDispatch:
+def fulfillment_pm(program_version: str, sends: bool) -> ProcessManagerDispatch:
     """The fulfillment process manager: each OrderPlaced answers one
     FulfillmentStarted (folded into ``placed``) and, when ``sends``, one
     ReserveStock for the inventory rooted at :data:`RESERVE_ROOT`."""
@@ -759,7 +759,7 @@ def fulfillment_pm(rules_version: str, sends: bool) -> ProcessManagerDispatch:
     )
     return (
         ProcessManagerDispatch("fulfillment", "fulfillment", rebuilder)
-        .with_rules_version(rules_version)
+        .with_program_version(program_version)
         .on_event(fq(order_pb2.OrderPlaced), placed)
     )
 
@@ -786,12 +786,12 @@ def order_placed_delivery(sequences) -> process_manager_pb2.ProcessManagerReques
 # descriptor, as a host registers a component.
 # ---------------------------------------------------------------------------
 
-TEST_RULES_VERSION = "0.0.0+test"
+TEST_PROGRAM_VERSION = "0.0.0+test"
 
 
-def described(dispatch, rules_version: str = TEST_RULES_VERSION) -> tuple:
+def described(dispatch, program_version: str = TEST_PROGRAM_VERSION) -> tuple:
     """``dispatch`` and the descriptor ``describe`` builds for it, as a
-    host of ``rules_version`` registers a component."""
+    host of ``program_version`` registers a component."""
     from angzarr_client import describe
 
-    return dispatch, describe(dispatch, rules_version=rules_version)
+    return dispatch, describe(dispatch, program_version=program_version)

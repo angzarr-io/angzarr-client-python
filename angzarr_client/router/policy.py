@@ -146,7 +146,7 @@ class PolicyDispatch:
     sends: list[str] = field(default_factory=list)
     events: dict[str, PolicyEventThunk] = field(default_factory=dict)
     refused: RefusalThunk | None = None
-    rules_version: str = ""
+    program_version: str = ""
 
     kind = types_pb2.COMPONENT_KIND_POLICY
 
@@ -176,9 +176,9 @@ class PolicyDispatch:
         self.refused = thunk
         return self
 
-    def with_rules_version(self, version: str) -> PolicyDispatch:
+    def with_program_version(self, version: str) -> PolicyDispatch:
         """Set the build version the policy describes itself with."""
-        self.rules_version = version
+        self.program_version = version
         return self
 
     def react(self, request: cpb.ReactRequest) -> cpb.ReactResponse:

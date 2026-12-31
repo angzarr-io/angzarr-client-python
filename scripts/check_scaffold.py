@@ -88,7 +88,7 @@ def check(project: pathlib.Path, domain: str) -> list[str]:
             pm = generated.process_manager
             by_hand = describe(
                 dispatch,
-                rules_version=generated.rules_version,
+                program_version=generated.rules_version,
                 declares=ProcessManagerDeclares(
                     pm.input_aggregates, pm.starting_types, pm.sends
                 ),
