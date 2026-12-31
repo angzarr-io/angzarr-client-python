@@ -160,6 +160,29 @@ def test_a_handler_that_never_returns_does_not_keep_the_process(tmp_path, runs, 
     assert "logged by the handler" in err
 
 
+@pytest.mark.parametrize("runs", ["child", "run"])
+def test_output_that_nobody_reads_does_not_keep_the_process(tmp_path, runs):
+    # What is still to be written goes to a full pipe: written before the exit
+    # and waited for, it holds the process as the handler did.
+    entered = tmp_path / "entered"
+    argv = (runs, str(entered), "0.2", "full")
+    c = Child(str(tmp_path / "full.sock"), *argv, module="child_stuck")
+    try:
+        with grpc.insecure_channel(c.address) as channel:
+            parts = fx.delivery("counter", 1)
+            call = fx.rpc(channel, parts)(iter(parts), timeout=60)
+            deadline = time.monotonic() + STARTUP_TIMEOUT
+            while not entered.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert entered.exists()
+            c.proc.send_signal(signal.SIGTERM)
+            assert c.proc.wait(timeout=20) == 0
+            call.cancel()
+    finally:
+        c.kill()
+    assert not os.path.exists(c.path)
+
+
 def test_a_relative_socket_path_is_bound_against_the_childs_directory():
     c = Child("child-relative.sock")
     try:

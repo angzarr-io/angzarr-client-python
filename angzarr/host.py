@@ -127,6 +127,10 @@ _STATUS_BY_CODE = {status.value[0]: status for status in grpc.StatusCode}
 # How often a coordinator may ping this server, in milliseconds.
 _PERMITTED_PING_MS = 30_000
 
+# How long a process that ends without its handlers may write out what is
+# logged and printed, in seconds.
+_WRITE_OUT = 1.0
+
 _SERVER_OPTIONS = (
     ("grpc.max_send_message_length", -1),
     ("grpc.max_receive_message_length", -1),
@@ -565,15 +569,23 @@ class ComponentHost:
                 self.router.close()
             self._stopped.set()
 
-    def _leave(self) -> None:
+    def _leave(self, last: Callable[[], None] = lambda: None) -> None:
         """End the process with status 0 if a handler outlived the grace of
         :meth:`stop`; nothing otherwise. Python's own exit would wait for the
-        handler's thread. What is logged and printed is written out first."""
+        handler's thread. ``last`` is called and what is logged and printed is
+        written out first, for at most a second: output that nobody reads, or
+        a lock on it that the handler holds, does not keep the process."""
         if not self._outlived:
             return
-        for write_out in (logging.shutdown, sys.stdout.flush, sys.stderr.flush):
-            with contextlib.suppress(Exception):
-                write_out()
+
+        def write_out() -> None:
+            for step in (last, logging.shutdown, sys.stdout.flush, sys.stderr.flush):
+                with contextlib.suppress(Exception):
+                    step()
+
+        writer = threading.Thread(target=write_out, name="angzarr-last", daemon=True)
+        writer.start()
+        writer.join(_WRITE_OUT)
         os._exit(0)
 
     def wait(self, timeout: float | None = None) -> bool:
@@ -611,9 +623,12 @@ class ComponentHost:
                 signal.signal(sig, handler)
             started = bool(self.address)
             self.stop(grace)
-            if started:
-                self._log.info("server_shutdown", services=self.services)
-        self._leave()
+            if started and not self._outlived:
+                self._say_shutdown()
+        self._leave(self._say_shutdown)
+
+    def _say_shutdown(self) -> None:
+        self._log.info("server_shutdown", services=self.services)
 
     def __enter__(self) -> Self:
         return self
