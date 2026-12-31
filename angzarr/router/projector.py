@@ -43,7 +43,13 @@ from .context import (
 )
 from .errors import ANSWER_UNWRITTEN, FOLD_FAILED, RETRYABLE, CodedError, of_kind
 from .event_context import ProjectionContext
-from .plain import answer_of, no_list_function, no_list_of, plain_function
+from .plain import (
+    acted_of,
+    acting_function,
+    no_list_acted_of,
+    no_list_function,
+    no_list_of,
+)
 
 _log = logging.getLogger(__name__)
 
@@ -83,14 +89,14 @@ class ProjectorDispatch:
 
     def on_event(self, full_name: str, thunk: Fold) -> ProjectorDispatch:
         """Register the fold ``(projection, event, ProjectionContext)`` of one
-        event type."""
-        self.events[full_name] = no_list_function(thunk)
+        event type, plain or ``async``."""
+        self.events[full_name] = no_list_function(thunk, acting_function)
         return self
 
     def finish(self, thunk: FinishThunk) -> ProjectorDispatch:
         """Register the finisher, which answers what the projector publishes
-        of the event it folded. Without one it publishes nothing."""
-        self.finisher = plain_function(thunk)
+        of the event it folded, plain or ``async``. Without one it publishes nothing."""
+        self.finisher = acting_function(thunk)
         return self
 
     def with_program_version(self, version: str) -> ProjectorDispatch:
@@ -115,7 +121,7 @@ class ProjectorDispatch:
         return response
 
     def _finished(self, projection, book) -> list:
-        answer = answer_of(self.finisher, projection, book)
+        answer = acted_of(self.finisher, projection, book)
         if answer is None:
             return []
         if isinstance(answer, Message):
@@ -137,7 +143,7 @@ class ProjectorDispatch:
         readable(page.serialization, event.type_url)
         try:
             with handling(ctx):
-                written(event, no_list_of)(
+                written(event, no_list_acted_of)(
                     thunk, projection, event, ProjectionContext.of(ctx)
                 )
         except CodedError as failed:

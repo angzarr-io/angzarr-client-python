@@ -1,9 +1,10 @@
-"""An author's function that hands back a coroutine, which the router does not
-run.
+"""An author's ``async def`` functions: a projector's and a reactor's are run to
+their end, on one loop that they share; anyone else's is refused.
 
 Why it exists: calling an ``async def`` function runs nothing of it. An event
 whose fold is one was answered as projected, its work never done, and no later
-delivery would do it.
+delivery would do it. And one that is run must end as a plain one does, however
+it ends: its call is answered, and the loop serves the next.
 """
 
 from __future__ import annotations
@@ -12,27 +13,45 @@ import asyncio
 import functools
 import threading
 
+import grpc
 import pytest
 
-from angzarr.proto.io.angzarr.component.v1 import upcaster_pb2
+from angzarr import ComponentHost, describe
+from angzarr.proto.io.angzarr.component.v1 import reactor_pb2, upcaster_pb2
+from angzarr.proto.io.angzarr.v1 import types_pb2
 from angzarr.router import (
     AggregateDispatch,
+    Bug,
     CodedError,
+    Deliver,
     Emit,
     GrpcCode,
     PolicyDispatch,
     ProjectorDispatch,
+    ReactorDispatch,
     Rebuilder,
+    Router,
     UpcasterDispatch,
+    command,
+    current_page,
     pack,
 )
 
 from . import contract as fx
 from .gen import counter_pb2
+from .test_host import started  # noqa: F401 - the fixture
 
 INCREASED = "test.counter.Increased"
 KEY = "FUNCTION_ASYNC"
 REFUSED = fx.refused_reserve(counter_pb2.ValueNotPositive())
+BOOK = types_pb2.EventBook(
+    cover=fx.cover_of("counter", "c-1"),
+    pages=fx.event_pages(counter_pb2.Increased(), [0]),
+)
+TRIGGER = reactor_pb2.ReactorTrigger(trigger=BOOK, key=fx.uuid_of("key"))
+REFUSAL = reactor_pb2.ReactorRefusal(
+    refusal=types_pb2.RefusedCommand(trigger=BOOK), key=fx.uuid_of("key")
+)
 
 
 async def coroutine(*_args):
@@ -41,6 +60,10 @@ async def coroutine(*_args):
 
 async def generator(*_args):
     yield counter_pb2.Increased()
+
+
+async def _deliver(*_args):
+    return Deliver()
 
 
 class Called:
@@ -72,8 +95,6 @@ PLACES = {
     "policy": lambda fn: PolicyDispatch("p").on_event("counter", INCREASED, fn),
     "refused": lambda fn: PolicyDispatch("p").on_refused(fn),
     "projection": lambda fn: ProjectorDispatch("p", fn),
-    "fold": lambda fn: _projector().on_event(INCREASED, fn),
-    "finish": lambda fn: _projector().finish(fn),
     "rule": lambda fn: UpcasterDispatch("u", "counter").rule(INCREASED, "v2.I", fn),
 }
 
@@ -132,8 +153,6 @@ CALLS = {
     "policy": lambda table: fx.dispatch(table, _event()),
     "refused": lambda table: table.handle_refusal(REFUSED),
     "projection": lambda table: fx.dispatch(table, fx.delivery("counter", 1)),
-    "fold": lambda table: fx.dispatch(table, fx.delivery("counter", 1)),
-    "finish": lambda table: fx.dispatch(table, fx.delivery("counter", 1)),
     "rule": _upcast,
 }
 
@@ -167,9 +186,129 @@ def test_a_step_that_is_async_is_a_defect():
     _defect(lambda: fx.dispatch(table, _increase(0)))
 
 
+def _reactor(act=lambda *_args: None, verdict=_deliver) -> ReactorDispatch:
+    return ReactorDispatch("r").on_event("counter", INCREASED, act, verdict)
+
+
+def _project(table):
+    (answer,) = fx.dispatch(table, fx.delivery("counter", 1))
+    return answer
+
+
+# Each function of a projector and a reactor: given, and reached by a call.
+ACTING = {
+    "fold": lambda fn: _project(_projector().on_event(INCREASED, fn)),
+    "finish": lambda fn: _project(_projector().finish(fn)),
+    "act": lambda fn: _reactor(fn).react(TRIGGER),
+    "verdict": lambda fn: _reactor(verdict=fn).verdict(
+        reactor_pb2.VerdictRequest(trigger=TRIGGER)
+    ),
+    "refusal": lambda fn: _reactor().on_refused(fn, _deliver).handle_refusal(REFUSAL),
+    "verdict on a refusal": lambda fn: _reactor()
+    .on_refused(coroutine, fn)
+    .verdict(reactor_pb2.VerdictRequest(refusal=REFUSAL)),
+}
+
+
+@pytest.mark.parametrize("wrapped", [False, True], ids=["async", "hidden"])
+@pytest.mark.parametrize("place", ACTING)
+def test_an_async_function_that_acts_is_run_to_its_end(place, wrapped):
+    done: list = []
+
+    async def work(*args):
+        await asyncio.sleep(0)
+        # What it is told of the event is there on the loop as well.
+        done.append(current_page().cover.aggregate)
+        return Deliver() if place.startswith("verdict") else None
+
+    ACTING[place]((lambda *args: work(*args)) if wrapped else work)
+    assert done == ["counter"]
+
+
+@pytest.mark.parametrize("place", ["finish", "act"])
+def test_what_an_async_function_answers_is_sent(place):
+    sent = counter_pb2.Reserve()
+
+    async def work(*_args):
+        return [command(None, sent)] if place == "act" else [sent]
+
+    answer = ACTING[place](work)
+    if place == "act":
+        assert answer.outputs[0].command == pack(sent)
+    else:
+        assert list(answer.publish) == [pack(sent)]
+
+
+@pytest.mark.parametrize("place", ACTING)
+def test_an_async_function_that_yields_is_refused(place):
+    # Nothing would run it through.
+    with pytest.raises(CodedError) as refused:
+        ACTING[place](generator)
+    assert (refused.value.code, refused.value.extras) == (
+        KEY,
+        {"function": f"{__name__}.generator"},
+    )
+
+
+@pytest.mark.parametrize("place", ACTING)
+def test_a_defect_of_an_async_function_is_named_as_a_plain_ones(place):
+    async def fails(*_args):
+        raise Bug("book-lost")
+
+    with pytest.raises(CodedError) as failed:
+        ACTING[place](fails)
+    assert "book-lost" in failed.value.extras.values()
+    assert failed.value.grpc == GrpcCode.INTERNAL
+
+
+@pytest.mark.parametrize(
+    "escape", [SystemExit, KeyboardInterrupt, asyncio.CancelledError, KeyError]
+)
+def test_a_crash_of_an_async_function_is_answered_and_the_next_is_served(
+    started, escape  # noqa: F811
+):
+    # Let through, an exit ends the loop's thread: this call and every later
+    # one of an async function would be waited for for good.
+    escapes = [escape]
+
+    async def fold(*_args):
+        if escapes:
+            raise escapes.pop()
+
+    table = _projector().on_event(INCREASED, fold)
+    channel = started(ComponentHost(Router()).add_projector(table, describe(table)))
+    with pytest.raises(grpc.RpcError) as failed:
+        fx.send(channel, fx.delivery("counter", 1))
+    assert failed.value.code() == grpc.StatusCode.UNAVAILABLE
+    (answer,) = fx.send(channel, fx.delivery("counter", 1))
+    assert answer.sequence == fx.seq(0)
+
+
+def test_async_functions_share_one_loop_and_wait_side_by_side(started):  # noqa: F811
+    # The first waits for what only the second does, and by a thing that is of
+    # one loop: on two loops, or one after the other, it never ends.
+    first = asyncio.Event()
+    waiting = threading.Event()
+
+    async def fold(_projection, _event, ctx):
+        if ctx.source_root.uuid.bytes == fx.root_of("first"):
+            waiting.set()
+            await first.wait()
+        else:
+            first.set()
+
+    table = _projector().on_event(INCREASED, fold)
+    channel = started(ComponentHost(Router()).add_projector(table, describe(table)))
+    held = fx.tracked_book("first", [0])
+    call = fx.rpc(channel, held)(iter(held), timeout=20)
+    assert waiting.wait(20)
+    fx.send(channel, fx.tracked_book("second", [0]))
+    assert len(list(call)) == 1
+
+
 def test_a_function_that_runs_its_own_coroutine_to_its_end_is_answered():
-    # What a generated projector's dispatch does: a plain function that hands
-    # the coroutine to a loop of its own and waits for it.
+    # A plain function that hands the coroutine to a loop of its own and waits
+    # for it.
     loop = asyncio.new_event_loop()
     thread = threading.Thread(target=loop.run_forever, daemon=True)
     thread.start()

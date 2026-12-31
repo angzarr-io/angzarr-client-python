@@ -118,9 +118,11 @@ Times are `datetime` in UTC and `timedelta`, with microseconds: a context's
 `recorded_at` is one, and `to_timestamp`, `from_timestamp`, `to_duration` and
 `from_duration` (`angzarr.router`) take them to and from a message. A `datetime`
 without its zone is refused (`TIME_WITHOUT_ZONE`), by the clients too.
-Handlers are ordinary synchronous functions, run on the host's worker
-pool. An `async def` one, which nothing would await, is refused where it is
-registered (`FUNCTION_ASYNC`, naming it), and so is a fold or an applier that
+Handlers are ordinary synchronous functions, each run on a thread of the host's
+worker pool, so several run side by side. A projector's fold and finisher and a
+reactor's functions may be `async def`: all of those share one event loop, where
+one that blocks holds the rest. Any other `async def`, which nothing would
+await, is refused where it is registered (`FUNCTION_ASYNC`, naming it), and so is a fold or an applier that
 `yield`s (`FUNCTION_YIELDS`). `describe` builds the descriptor from the table:
 
 ```python

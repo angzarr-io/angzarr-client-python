@@ -153,11 +153,13 @@ source_paths = [
     "angzarr/router/context.py",
     "angzarr/router/errors.py",
     "angzarr/router/event_context.py",
+    "angzarr/router/plain.py",
     "angzarr/router/policy.py",
     "angzarr/router/projector.py",
     "angzarr/router/reactor.py",
     "angzarr/router/root.py",
     "angzarr/router/router.py",
+    "angzarr/router/shared_loop.py",
     "angzarr/router/times.py",
     "angzarr/router/upcaster.py",
 ]

@@ -11,7 +11,7 @@ out. Both act each time.
 
 What an act answers is what a policy's reaction does (:mod:`.policy`): commands,
 facts and alarms, each naming the event as its cause; on a refusal one fact, or
-nothing.
+nothing. Its functions are plain or ``async`` ones.
 """
 
 from __future__ import annotations
@@ -42,10 +42,10 @@ from .context import (
 from .errors import REACTOR_VERDICT_INVALID, VERDICT_MISSING, CodedError
 from .event_context import NO_UUID, PolicyContext, uuid_of
 from .plain import (
-    answer_of,
+    acted_of,
+    acting_function,
+    no_list_acted_of,
     no_list_function,
-    no_list_of,
-    plain_function,
     refusal,
 )
 from .policy import caused_by, fact, no_refusal_handler, refused_event, refused_parts
@@ -164,7 +164,7 @@ class ReactorDispatch:
     ) -> ReactorDispatch:
         """Register what it does on an event type that ``aggregate`` records, and
         the ``verdict`` asked before it, both ``(event, ReactorContext)``."""
-        plain_function(act)
+        acting_function(act)
         if self._judged(act, verdict, full_name):
             self.verdicts[full_name] = verdict
         if aggregate not in self.input_aggregates:
@@ -177,7 +177,7 @@ class ReactorDispatch:
         the ``verdict`` asked before it, both ``(command, refusal,
         ReactorContext)``. The first answers one fact for the stream whose event
         led to the command, or None."""
-        no_list_function(act)
+        no_list_function(act, acting_function)
         self.refused_verdict = verdict if self._judged(act, verdict) else None
         self.refused = act
         return self
@@ -188,7 +188,7 @@ class ReactorDispatch:
         if self.idempotent:
             return False
         if verdict is not None:
-            no_list_function(verdict)
+            no_list_function(verdict, acting_function)
             return True
         if full_name in (TOMBSTONE, ENDED):
             return False
@@ -226,7 +226,7 @@ class ReactorDispatch:
 
         def judge() -> cpb.VerdictResponse:
             try:
-                answer = no_list_of(verdict, *cause.args, cause.ctx)
+                answer = no_list_acted_of(verdict, *cause.args, cause.ctx)
             except NotImplementedError:
                 if name not in (TOMBSTONE, ENDED):
                     raise
@@ -241,7 +241,7 @@ class ReactorDispatch:
             return _DELIVER
 
         def judge() -> cpb.VerdictResponse:
-            answer = no_list_of(self.refused_verdict, *cause.args, cause.ctx)
+            answer = no_list_acted_of(self.refused_verdict, *cause.args, cause.ctx)
             owed = answer.owed if isinstance(answer, Skip) else None
             return self._answered(answer, () if owed is None else [fact(None, owed)])
 
@@ -275,7 +275,7 @@ class ReactorDispatch:
             return cpb.ReactorResponse()
 
         def acted() -> list[policy_pb2.Output]:
-            return caused_by(answer_of(act, event, cause.ctx), cause.page.sequence)
+            return caused_by(acted_of(act, event, cause.ctx), cause.page.sequence)
 
         return cpb.ReactorResponse(outputs=call(cause.page, written(event, acted)))
 
@@ -290,7 +290,7 @@ class ReactorDispatch:
             raise no_refusal_handler(cause.args[0])
 
         def compensation():
-            answer = no_list_of(self.refused, *cause.args, cause.ctx)
+            answer = no_list_acted_of(self.refused, *cause.args, cause.ctx)
             return None if answer is None else as_any(answer)
 
         return policy_pb2.HandleRefusalResponse(
