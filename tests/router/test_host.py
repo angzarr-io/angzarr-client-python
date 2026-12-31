@@ -635,7 +635,8 @@ def test_run_serves_until_sigterm():
 
     sender = threading.Thread(target=signal_once_serving, daemon=True)
     sender.start()
-    host.run("127.0.0.1:0", grace=0)
+    # A grace that no loaded machine outlasts: past it, the test run itself ends.
+    host.run("127.0.0.1:0", grace=30)
     sender.join(5)
     assert host.wait(timeout=0)
     assert host.health_status("") == _NOT_SERVING

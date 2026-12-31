@@ -160,12 +160,14 @@ def test_a_handler_that_never_returns_does_not_keep_the_process(tmp_path, runs, 
     assert "logged by the handler" in err
 
 
+@pytest.mark.parametrize("held", ["full", "crash"])
 @pytest.mark.parametrize("runs", ["child", "run"])
-def test_output_that_nobody_reads_does_not_keep_the_process(tmp_path, runs):
-    # What is still to be written goes to a full pipe: written before the exit
-    # and waited for, it holds the process as the handler did.
+def test_output_that_nobody_reads_does_not_keep_the_process(tmp_path, runs, held):
+    # What is still to be written goes to a full pipe, the line that says that
+    # the handler crashed too: waited for, it holds the process as a handler
+    # that never returns does.
     entered = tmp_path / "entered"
-    argv = (runs, str(entered), "0.2", "full")
+    argv = (runs, str(entered), "0.2", held)
     c = Child(str(tmp_path / "full.sock"), *argv, module="child_stuck")
     try:
         with grpc.insecure_channel(c.address) as channel:
@@ -183,26 +185,48 @@ def test_output_that_nobody_reads_does_not_keep_the_process(tmp_path, runs):
     assert not os.path.exists(c.path)
 
 
-@pytest.mark.parametrize("pipes", ["early", "crash"])
-@pytest.mark.parametrize("runs", ["child", "run"])
-def test_what_the_library_logs_to_a_full_pipe_holds_nothing(tmp_path, runs, pipes):
-    # No handler is at work: only what the library itself writes, that it
-    # started, that a handler crashed, that it stops, can hold a call or the end.
-    argv = (runs, str(tmp_path / "entered"), "10", pipes)
-    c = Child(str(tmp_path / "full.sock"), *argv, module="child_stuck")
+@pytest.mark.parametrize(
+    ("runs", "held", "how"),
+    [
+        ("child", "early", "sigterm"),
+        ("child", "early", "stdin"),
+        ("run", "early", "sigterm"),
+        ("child", "main", "sigterm"),
+        ("child", "main", "stdin"),
+        ("run", "main", "sigterm"),
+    ],
+)
+def test_a_main_thread_that_is_held_does_not_keep_the_process(
+    tmp_path, runs, held, how
+):
+    # It writes that the host started, to a pipe that nobody reads, or waits for
+    # a lock on it: it does not come to the stop.
+    argv = (runs, str(tmp_path / "entered"), "0.2", held)
+    c = Child(str(tmp_path / "held.sock"), *argv, module="child_stuck")
     try:
-        if pipes == "crash":
-            with grpc.insecure_channel(c.address) as channel:
-                parts = fx.delivery("counter", 1)
-                with pytest.raises(grpc.RpcError) as failed:
-                    fx.send(channel, parts, timeout=8)
-                assert failed.value.code() == grpc.StatusCode.UNAVAILABLE
-        c.proc.send_signal(signal.SIGTERM)
-        # Before the grace has run out, which is for handlers at work.
-        assert c.proc.wait(timeout=8) == 0
+        if how == "sigterm":
+            c.proc.send_signal(signal.SIGTERM)
+        else:
+            c.proc.stdin.close()
+        assert c.proc.wait(timeout=20) == 0
     finally:
         c.kill()
     assert not os.path.exists(c.path)
+
+
+@pytest.mark.parametrize("runs", ["child", "run"])
+def test_a_signal_to_a_fork_does_not_stop_the_host(tmp_path, runs):
+    # A handler may fork a worker, and end it by a signal: the worker has the
+    # host's signal handling, and must not tell the host of its own.
+    argv = (runs, str(tmp_path / "entered"), "5", "fork")
+    c = Child(str(tmp_path / "fork.sock"), *argv, module="child_stuck")
+    try:
+        with grpc.insecure_channel(c.address) as channel:
+            assert len(fx.send(channel, fx.delivery("counter", 1), timeout=20)) == 1
+        code, _out, err = c.finish("sigterm")
+    finally:
+        c.kill()
+    assert code == 0, err
 
 
 def test_a_relative_socket_path_is_bound_against_the_childs_directory():

@@ -25,7 +25,6 @@ from dataclasses import dataclass, field
 from google.protobuf import any_pb2
 from google.protobuf.message import Message
 
-from .. import _later
 from ..proto.io.angzarr.component.v1 import projector_pb2 as cpb
 from ..proto.io.angzarr.v1 import types_pb2
 from .calls import EventCall
@@ -139,8 +138,7 @@ class ProjectorDispatch:
             missing = unwritten(event)
             if missing is not None:
                 raise missing
-            unhandled = f"event_without_handler: {event.type_url}"
-            _later.log(_log, logging.WARNING, unhandled)
+            _log.warning("event_without_handler: %s", event.type_url)
             return
         readable(page.serialization, event.type_url)
         try:

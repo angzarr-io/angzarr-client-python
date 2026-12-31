@@ -72,11 +72,10 @@ import asyncio
 import contextlib
 import logging
 import os
-import signal
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent import futures
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -88,7 +87,7 @@ from grpc_health.v1 import health_pb2, health_pb2_grpc
 from grpc_health.v1.health import aio as health_aio
 
 from . import readiness
-from ._later import later, written
+from ._stop_signals import StopSignals
 from .error_codes import codes
 from .errors import ClientError
 
@@ -131,10 +130,20 @@ _STATUS_BY_CODE = {status.value[0]: status for status in grpc.StatusCode}
 # How often a coordinator may ping this server, in milliseconds.
 _PERMITTED_PING_MS = 30_000
 
-# How long the end of a process waits for the library's own lines to be written,
-# and one that ends without its handlers for what else is logged and printed, in
-# seconds.
+# How long past the grace the end of a process may take to write out what is
+# logged and printed, in seconds.
 _WRITE_OUT = 1.0
+
+
+def _thread(name: str, target: Callable[[], None]) -> None:
+    threading.Thread(target=target, name=name, daemon=True).start()
+
+
+def _write_out(*first: Callable[[], None]) -> None:
+    for step in (*first, sys.stdout.flush, sys.stderr.flush):
+        with contextlib.suppress(Exception):
+            step()
+
 
 _SERVER_OPTIONS = (
     ("grpc.max_send_message_length", -1),
@@ -235,7 +244,7 @@ class _Dispatcher:
         """What a crash is answered as; what escaped stays in the host's log."""
         from .router.errors import panicked
 
-        later(self._log.error, "dispatch_failed", error=_printable(error))
+        self._log.error("dispatch_failed", error=_printable(error))
         return panicked()
 
     async def gathered(self, context, requests, dispatch: Callable):
@@ -262,7 +271,7 @@ class _Dispatcher:
         failure = exc if isinstance(exc, CodedError) else self._crashed(str(exc))
         status, whole = fitted(failure)
         if not whole:
-            later(self._log.error, "error_shortened", error=_printable(str(failure)))
+            self._log.error("error_shortened", error=_printable(str(failure)))
         details = status.SerializeToString()
         context.set_trailing_metadata(((_STATUS_DETAILS_KEY, details),))
         await context.abort(grpc_status_code(failure.grpc), status.message)
@@ -607,25 +616,46 @@ class ComponentHost:
                 self.router.close()
             self._stopped.set()
 
-    def _leave(self) -> None:
-        """End the process with status 0 if a handler outlived the grace of
-        :meth:`stop`, or the library's own lines are not written within a second,
-        since nobody reads them; nothing otherwise. Python's own exit would wait
-        for the handler's thread, and for that output. What is logged and printed
-        is written out first, for at most a second more: what holds it does not
-        keep the process."""
-        if written(_WRITE_OUT) and not self._outlived:
-            return
+    @contextlib.contextmanager
+    def _ending_in_time(
+        self, grace: float, until: Callable[[], None] | None = None
+    ) -> Iterator[Callable[[], None]]:
+        """What :meth:`run` and :func:`~angzarr.child.run_child` start, serve and
+        stop a host in. It gives the function that waits until the process is told
+        to stop: by SIGTERM, by SIGINT, or since ``until``, called on a thread of
+        its own, returned. From then on the stop within ``grace`` and the writing
+        of what is logged and printed have that time and a second; then the process
+        ends with status 0, whatever holds its threads. It ends so too at the end
+        of this, when a handler outlived the grace: Python's own exit would wait
+        for the handler's thread."""
+        told, left = threading.Event(), threading.Event()
 
-        def write_out() -> None:
-            for step in (logging.shutdown, sys.stdout.flush, sys.stderr.flush):
-                with contextlib.suppress(Exception):
-                    step()
+        def end_in_time() -> None:
+            stops = signals.heard()
+            told.set()
+            if stops and not left.wait((grace or 0) + _WRITE_OUT):
+                self._remove_socket()
+                os._exit(0)
 
-        writer = threading.Thread(target=write_out, name="angzarr-last", daemon=True)
-        writer.start()
-        writer.join(_WRITE_OUT)
-        os._exit(0)
+        def tell_after() -> None:
+            until()
+            signals.tell()
+
+        def wait_until_told() -> None:
+            told.wait()
+            signals.restore()
+
+        with StopSignals() as signals:
+            _thread("angzarr-end", end_in_time)
+            if until is not None:
+                _thread("angzarr-until", tell_after)
+            try:
+                yield wait_until_told
+                _write_out(*([logging.shutdown] if self._outlived else []))
+                if self._outlived:
+                    os._exit(0)
+            finally:
+                left.set()
 
     def wait(self, timeout: float | None = None) -> bool:
         """Block until the host stops; True once it has."""
@@ -636,38 +666,20 @@ class ComponentHost:
         installed before the server starts, so a signal during startup stops
         the host gracefully; the previous handlers are restored on return. It
         does not return, but ends the process with status 0, when a handler
-        outlived ``grace`` or nobody reads what it logs: what is logged and printed is written out first, and
-        nothing after this call is run, ``atexit`` functions included."""
-        stopping = threading.Event()
-
-        def _request_stop(signum, frame):
-            stopping.set()
-
-        previous = {
-            sig: signal.signal(sig, _request_stop)
-            for sig in (signal.SIGTERM, signal.SIGINT)
-        }
-        try:
-            self.start(address)
-            later(
-                self._log.info,
-                "server_started",
-                services=self.services,
-                address=self.address,
-            )
-            # Python runs signal handlers on the main thread, but the kernel
-            # may deliver the signal to another thread; a timed wait returns
-            # to the interpreter regularly so the handler still runs.
-            while not stopping.wait(0.2):
-                pass
-        finally:
-            for sig, handler in previous.items():
-                signal.signal(sig, handler)
-            started = bool(self.address)
-            self.stop(grace)
-            if started:
-                later(self._log.info, "server_shutdown", services=self.services)
-        self._leave()
+        outlives ``grace``, or when the stop and the writing of what is logged and
+        printed take more than a second beyond it: nothing after this call is run
+        then, ``atexit`` functions included."""
+        with self._ending_in_time(grace) as wait_until_told:
+            try:
+                self.start(address)
+                self._log.info(
+                    "server_started", services=self.services, address=self.address
+                )
+                wait_until_told()
+            finally:
+                self.stop(grace)
+                if self.address:
+                    self._log.info("server_shutdown", services=self.services)
 
     def __enter__(self) -> Self:
         return self
@@ -783,8 +795,12 @@ class ComponentHost:
             # loop may wait for it: it serves nothing any more.
             left = max(0.0, ends - time.monotonic())
             self._outlived = not self._dispatcher.end(left)
-        if self._socket_path and os.path.exists(self._socket_path):
-            os.remove(self._socket_path)
+        self._remove_socket()
+
+    def _remove_socket(self) -> None:
+        if self._socket_path:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(self._socket_path)
 
     def _shutdown_loop(self) -> None:
         loop, thread = self._loop, self._thread

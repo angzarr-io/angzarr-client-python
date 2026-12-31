@@ -6,11 +6,10 @@ starts ends it."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import threading
 from collections.abc import Coroutine
-
-from .. import _later
 
 _log = logging.getLogger(__name__)
 
@@ -28,7 +27,9 @@ def _serve(loop: asyncio.AbstractEventLoop) -> None:
             loop.run_forever()
         except BaseException as exc:  # noqa: BLE001 - whatever it is, the loop runs on
             escaped = exc
-        _later.log(_log, logging.ERROR, "async_loop_left", exc_info=escaped)
+        # A log handler that fails ends it no more than they do.
+        with contextlib.suppress(Exception):
+            _log.error("async_loop_left", exc_info=escaped)
 
 
 def _running() -> asyncio.AbstractEventLoop:

@@ -12,7 +12,6 @@ from typing import NamedTuple
 
 import pytest
 
-from angzarr import _later
 from angzarr.diagnostic import render
 from angzarr.error_codes import codes, keys
 from angzarr.router import Bug, GrpcCode
@@ -212,7 +211,6 @@ class TestStructuredLogging:
         ):
             require_positive(0, "amount")
 
-        assert _later.written(5)
         records = [r for r in caplog.records if r.name == "angzarr.validation"]
         assert len(records) == 1
         rec = records[0]
@@ -228,7 +226,6 @@ class TestStructuredLogging:
         ):
             require_non_negative(-1, "balance")
 
-        assert _later.written(5)
         records = [r for r in caplog.records if r.name == "angzarr.validation"]
         assert len(records) == 1
         assert records[0].field == "balance"
@@ -242,7 +239,6 @@ class TestStructuredLogging:
         ):
             require_not_empty([], "items")
 
-        assert _later.written(5)
         records = [r for r in caplog.records if r.name == "angzarr.validation"]
         assert len(records) == 1
         assert records[0].field == "items"
@@ -256,7 +252,6 @@ class TestStructuredLogging:
         ):
             require_exists(False, "entity")
 
-        assert _later.written(5)
         records = [r for r in caplog.records if r.name == "angzarr.validation"]
         assert len(records) == 1
         assert records[0].status_code == "NOT_FOUND"
@@ -268,7 +263,6 @@ class TestStructuredLogging:
             require_non_negative(0, "balance")
             require_not_empty([1], "items")
 
-        assert _later.written(5)
         records = [r for r in caplog.records if r.name == "angzarr.validation"]
         assert records == []
 
@@ -396,7 +390,6 @@ class TestRejectionContract:
         ):
             rejection.call()
 
-        assert _later.written(5)
         records = [r for r in caplog.records if r.name == "angzarr.validation"]
         assert len(records) == 1
         rec = records[0]

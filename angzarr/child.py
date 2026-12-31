@@ -25,20 +25,18 @@ the same for every language:
   or exited) or it receives SIGTERM or SIGINT, reading and discarding
   anything given on stdin. It then reports itself not ready, stops the host
   gracefully, removes the socket file and returns. When a handler outlives
-  the grace it does not return, but ends the process with status 0, its logs
-  and prints written out (:meth:`~angzarr.host.ComponentHost.run`).
+  the grace, or its output is not read, it does not return, but ends the process
+  with status 0 (:meth:`~angzarr.host.ComponentHost.run`).
 """
 
 from __future__ import annotations
 
+import contextlib
 import os
-import signal
 import sys
-import threading
 
 import structlog
 
-from ._later import later
 from .error_codes import codes, keys
 from .host import ComponentHost, ConfigurationError
 from .proto.io.angzarr.transport.embedded.v1 import child_protocol_pb2
@@ -79,14 +77,11 @@ def resolve_socket_path(given: str | None = None) -> str:
     return path
 
 
-def _watch_stdin(stopping: threading.Event) -> None:
-    """Set ``stopping`` once stdin reaches end of file (or cannot be read)."""
-    try:
+def _stdin_ends() -> None:
+    """Return once stdin reaches end of file (or cannot be read)."""
+    with contextlib.suppress(OSError):
         while os.read(0, 4096):
             pass
-    except OSError:
-        pass
-    stopping.set()
 
 
 def run_child(
@@ -104,27 +99,10 @@ def run_child(
     # prints) goes to stderr: stdout carries no protocol.
     sys.stdout.flush()
     os.dup2(2, 1)
-    stopping = threading.Event()
-
-    def _request_stop(signum, frame):
-        stopping.set()
-
-    previous = {
-        sig: signal.signal(sig, _request_stop)
-        for sig in (signal.SIGTERM, signal.SIGINT)
-    }
-    threading.Thread(
-        target=_watch_stdin, args=(stopping,), name="angzarr-child-stdin", daemon=True
-    ).start()
-    try:
-        address = host.start(address)
-        later(log.info, "child_started", address=address)
-        # Python runs signal handlers on the main thread between bytecodes;
-        # timed waits return to the interpreter so a signal is seen promptly.
-        while not stopping.wait(0.2):
-            pass
-    finally:
-        for sig, handler in previous.items():
-            signal.signal(sig, handler)
-        host.stop(grace)
-    host._leave()
+    with host._ending_in_time(grace, until=_stdin_ends) as wait_until_told:
+        try:
+            address = host.start(address)
+            log.info("child_started", address=address)
+            wait_until_told()
+        finally:
+            host.stop(grace)

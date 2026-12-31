@@ -1,25 +1,31 @@
-"""A process for tests/router/test_child.py whose handler never returns, or
-whose output nobody reads. Its handler says that it was entered (a file at the
-path given), and waits for good. What it has printed and logged by then is still
-in buffers.
+"""A process for tests/router/test_child.py that something holds when it is told
+to stop. Unless ``<held>`` says otherwise, its handler says that it was entered (a
+file at the path given), and waits for good. What it has printed and logged by
+then is still in buffers.
 
-Run as ``python -m tests.router.child_stuck <how> <entered> <grace> [<pipes>]``
+Run as ``python -m tests.router.child_stuck <how> <entered> <grace> [<held>]``
 from the repository root, ``<how>`` ``child`` (:func:`angzarr.child.run_child`)
 or ``run`` (:meth:`ComponentHost.run <angzarr.ComponentHost.run>`). With
-``<pipes>`` the pipes that its output goes to, which nobody reads, are filled:
-whoever writes there next is held. ``full``: by the handler, before it waits;
-``crash``: by the handler, which then crashes, and does not wait; ``early``:
-before the host starts.
+``full``, ``crash`` and ``early`` the pipes that its output goes to, which nobody
+reads, are filled: whoever writes there next is held. ``full``: by the handler,
+before it waits; ``crash``: by the handler, which then crashes; ``early``: before
+the host starts. With ``main`` the main thread is held as the host says that it
+started, where Python runs no signal handler. With ``fork`` the handler forks,
+does not wait, and fails if the fork's signals are told to this process.
 """
 
 from __future__ import annotations
 
+import ctypes
 import logging
 import logging.handlers
 import os
+import signal
 import sys
 import threading
 from pathlib import Path
+
+import structlog
 
 from angzarr import ComponentHost
 from angzarr.child import SOCKET_ENV, run_child
@@ -49,11 +55,31 @@ def fill_pipes() -> None:
     fill(2)
 
 
-def stuck(entered: Path, pipes: str) -> ProjectorDispatch:
+def hold_the_thread(_logger, _method, event):
+    """Wait for a lock of the C library's that this thread holds."""
+    lock = ctypes.create_string_buffer(64)
+    ctypes.CDLL(None).pthread_mutex_lock(lock)
+    ctypes.CDLL(None).pthread_mutex_lock(lock)
+    return event
+
+
+def fork() -> None:
+    forked = os.fork()
+    if not forked:
+        os._exit(signal.set_wakeup_fd(-1) != -1)
+    _pid, status = os.waitpid(forked, 0)
+    if status:
+        raise RuntimeError("a signal to the fork stops this process")
+
+
+def stuck(entered: Path, held: str) -> ProjectorDispatch:
     def fold(_view, _event, _ctx):
-        if pipes:
+        if held == "fork":
+            return fork()
+        if held in ("full", "crash"):
             fill_pipes()
-        if pipes == "crash":
+        if held == "crash":
+            entered.touch()
             raise KeyError("crashed")
         print("printed by the handler")
         logging.getLogger("stuck").warning("logged by the handler")
@@ -64,7 +90,8 @@ def stuck(entered: Path, pipes: str) -> ProjectorDispatch:
 
 
 def main() -> None:
-    how, entered, grace, *pipes = sys.argv[1:]
+    how, entered, grace, *given = sys.argv[1:]
+    held = "".join(given)
     # As an application that batches its log: nothing is written before the
     # buffer is flushed.
     target = logging.StreamHandler()
@@ -72,9 +99,11 @@ def main() -> None:
         logging.handlers.MemoryHandler(100, target=target)
     )
     host = ComponentHost(program_version=TEST_PROGRAM_VERSION)
-    host.add_projector(*described(stuck(Path(entered), "".join(pipes))))
-    if pipes == ["early"]:
+    host.add_projector(*described(stuck(Path(entered), held)))
+    if held == "early":
         fill_pipes()
+    if held == "main":
+        structlog.configure(processors=[hold_the_thread])
     if how == "child":
         run_child(host, grace=float(grace))
     else:

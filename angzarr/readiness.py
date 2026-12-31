@@ -43,14 +43,7 @@ DEFAULT_PROBE_TIMEOUT = 2.0
 ENV_INTERVAL = "ANGZARR_READINESS_PROBE_INTERVAL"
 ENV_TIMEOUT = "ANGZARR_READINESS_PROBE_TIMEOUT"
 
-from . import _later
-
 _LOG = logging.getLogger(__name__)
-
-
-def _warn(message: str, **fields: str) -> None:
-    """``message`` as a warning, not written on the event loop's thread."""
-    _later.log(_LOG, logging.WARNING, message, extra=fields)
 
 
 def probe_config_from_env() -> tuple[float, float]:
@@ -159,18 +152,21 @@ async def run_supervisor(
                 async with asyncio.timeout(timeout):
                     ok = await probe.check()
             except TimeoutError:
-                _warn("readiness probe timed out", probe=probe.name)
+                _LOG.warning("readiness probe timed out", extra={"probe": probe.name})
                 ok = False
             except Exception as exc:  # noqa: BLE001 — supervisor is hard-isolated
                 # Audit #90: align with Rust `warn!(probe, error=%msg,
                 # "readiness probe panicked")`. WARN level matches Rust;
                 # `_LOG.exception` would have logged at ERROR with a
                 # full traceback, asymmetric on alert thresholds.
-                _warn("readiness probe panicked", probe=probe.name, error=str(exc))
+                _LOG.warning(
+                    "readiness probe panicked",
+                    extra={"probe": probe.name, "error": str(exc)},
+                )
                 ok = False
             else:
                 if not ok:
-                    _warn("readiness probe failed", probe=probe.name)
+                    _LOG.warning("readiness probe failed", extra={"probe": probe.name})
             if not ok:
                 all_ok = False
         status = SERVING if all_ok else NOT_SERVING

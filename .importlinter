@@ -8,8 +8,6 @@
 #   _ids              the ids that are derived (roots, facts): a leaf over the
 #                     protos, which the router and the clients both use.
 #   _times            times as Python and as protobuf have them: a leaf too.
-#   _later            what the library logs, written by a thread of its own: a
-#                     leaf too.
 #   diagnostic        a code and its args shown as text and rendered in
 #                     English from the catalogs (decisions 14.37, 14.60):
 #                     a leaf, importing nothing of the package, which the
@@ -49,7 +47,7 @@ layers =
     angzarr.router
 
 [importlinter:contract:router-bottom]
-name = Router binding depends only on the generated protos, _ids, _times, _later and diagnostic
+name = Router binding depends only on the generated protos, _ids, _times and diagnostic
 type = forbidden
 source_modules =
     angzarr.router
@@ -97,11 +95,10 @@ forbidden_modules =
     angzarr.wrappers
 
 [importlinter:contract:ids-leaf]
-name = _ids, _times and _later import nothing of the package but the generated protos
+name = _ids and _times import nothing of the package but the generated protos
 type = forbidden
 source_modules =
     angzarr._ids
-    angzarr._later
     angzarr._times
 forbidden_modules =
     angzarr._args
