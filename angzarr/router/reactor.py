@@ -17,7 +17,7 @@ nothing. Its functions are plain or ``async`` ones.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import KW_ONLY, dataclass, field
 from uuid import UUID
 
@@ -90,13 +90,13 @@ class Skip:
     owed: object = None
 
 
-# Business code's shapes; each verdict answers a Deliver or a Skip.
+# Business code's shapes, plain or ``async``; each verdict answers a Deliver or a Skip.
 #   act on an event:    (event Any, ReactorContext) -> iterable of outputs | None
 #   its verdict:        (event Any, ReactorContext) -> Deliver | Skip
 #   act on a refusal:   (command Any, refusal Any, ReactorContext) -> a fact | None
 #   its verdict:        (command Any, refusal Any, ReactorContext) -> Deliver | Skip
 Act = Callable[..., object]
-Verdict = Callable[..., Deliver | Skip]
+Verdict = Callable[..., Deliver | Skip | Awaitable[Deliver | Skip]]
 
 # The refusal of a command, among the names of events.
 _REFUSAL = ""

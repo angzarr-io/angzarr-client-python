@@ -19,7 +19,7 @@ nobody would know.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 from google.protobuf import any_pb2
@@ -54,8 +54,9 @@ from .plain import (
 
 _log = logging.getLogger(__name__)
 
-# Folds an event into the projection: (projection, event Any, ProjectionContext).
-Fold = Callable[[object, any_pb2.Any, ProjectionContext], None]
+# Folds an event into the projection: (projection, event Any, ProjectionContext),
+# plain or ``async``.
+Fold = Callable[[object, any_pb2.Any, ProjectionContext], Awaitable[None] | None]
 
 # What the projector publishes of the event it folded:
 # (projection, an EventBook of that event) -> a message | an Any | a list | None.

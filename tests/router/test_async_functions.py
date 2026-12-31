@@ -12,6 +12,9 @@ from __future__ import annotations
 import asyncio
 import functools
 import threading
+from collections.abc import Awaitable
+from types import NoneType
+from typing import get_args
 
 import grpc
 import pytest
@@ -31,11 +34,14 @@ from angzarr.router import (
     ReactorDispatch,
     Rebuilder,
     Router,
+    Skip,
     UpcasterDispatch,
     command,
     current_page,
     pack,
 )
+from angzarr.router.projector import Fold
+from angzarr.router.reactor import Verdict
 
 from . import contract as fx
 from .gen import counter_pb2
@@ -408,3 +414,15 @@ def test_a_function_that_runs_its_own_coroutine_to_its_end_is_answered():
         loop.close()
     assert answer.sequence == fx.seq(0)
     assert projected == ["/test.counter.Increased"]
+
+
+def _answers(shape) -> set:
+    """What a function of ``shape``, a type of the package, may answer."""
+    return set(get_args(get_args(shape)[-1]))
+
+
+def test_the_types_of_functions_that_may_be_async_say_so():
+    """Why: the package carries its types (``py.typed``). A type that has only the
+    plain answer makes a checker reject the ``async`` function that is run here."""
+    assert _answers(Fold) == {NoneType, Awaitable[None]}
+    assert _answers(Verdict) == {Deliver, Skip, Awaitable[Deliver | Skip]}
