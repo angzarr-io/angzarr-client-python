@@ -84,9 +84,11 @@ HOST_ALREADY_STARTED = "HOST_ALREADY_STARTED"
 
 # The router (angzarr_client.router.errors): what the spec gives no key for.
 # A policy or a projector with no answer for a stream's delete or end
-# (details: event_type), an input naming an edition (details: edition), and a
-# call whose parts are missing or out of place.
+# (details: event_type), an input naming an edition (details: edition), a call
+# whose parts are missing or out of place, and an author's function that is
+# async, or yields where it answers no list (details: function).
 ANSWER_UNWRITTEN = "ANSWER_UNWRITTEN"
 UNKNOWN_EDITION = "UNKNOWN_EDITION"
 CALL_NOT_WHOLE = "CALL_NOT_WHOLE"
 FUNCTION_ASYNC = "FUNCTION_ASYNC"
+FUNCTION_YIELDS = "FUNCTION_YIELDS"

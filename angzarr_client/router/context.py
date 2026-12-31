@@ -29,7 +29,7 @@ from .errors import (
     pack,
     type_name,
 )
-from .plain import answer_of
+from .plain import no_list_of
 
 # An applier, or a projector's fold: (state, event Any, its PageContext).
 Applier = Callable[[object, any_pb2.Any, "PageContext"], None]
@@ -349,7 +349,7 @@ def state_type_url(state) -> str:
 def start_state(factory: Callable[[], object], snapshot):
     """A fresh state, holding the delivered starting state when there is one
     (the snapshot the coordinator chose, decision 14.40)."""
-    state = answer_of(factory)
+    state = no_list_of(factory)
     declared = isinstance(state, Message)
     if declared and snapshot is not None and snapshot.HasField("state"):
         try:
@@ -377,7 +377,7 @@ def fold(state, pages, cover, appliers: dict[str, Applier], code: str) -> None:
         ctx = PageContext.of(cover, page)
         try:
             with handling(ctx):
-                answer_of(applier, state, event, ctx)
+                no_list_of(applier, state, event, ctx)
         except Exception as exc:  # noqa: BLE001 - the fold's cause, coded
             raise fold_failed(code, state, event, ctx, exc) from None
 

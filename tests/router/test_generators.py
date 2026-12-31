@@ -1,12 +1,15 @@
-"""Handlers written as generators: business code that ``yield``s its answer
-instead of returning a list.
+"""Functions written as generators: business code that ``yield``s its answer
+instead of returning a list, or that has no list to answer.
 
 Why it exists: nothing of a generator's body runs when it is called. Run after
 the router has stopped watching the handler, its refusal is answered as a
-crash, and tried again for good, and its other failures lose their keys.
+crash, and tried again for good, and its other failures lose their keys. Where
+no list is answered nothing runs it at all, and its work would count as done.
 """
 
 from __future__ import annotations
+
+import functools
 
 import pytest
 
@@ -24,6 +27,7 @@ from angzarr_client.router import (
     UnclassifiedError,
     current_cover,
     fact,
+    pack,
 )
 
 from . import contract as fx
@@ -141,3 +145,68 @@ def test_an_answer_that_is_no_message_is_the_handlers_crash():
     aggregate = _aggregate(lambda *_args: [1])
     crashed = (UNHANDLED, GrpcCode.UNAVAILABLE, PANICKED)
     assert _failure(aggregate, fx.increase_command(1)) == crashed
+
+
+def yielding(*_args):
+    yield EVENT
+
+
+def hidden(*args):
+    """A plain function to look at, whose answer is a generator."""
+    return yielding(*args)
+
+
+def _applying(rebuilder: Rebuilder) -> tuple:
+    table = AggregateDispatch("c", "counter", rebuilder)
+    table.on_command("test.counter.IncreaseBy", lambda *_args: None)
+    return table, fx.increase_command(1, 1)
+
+
+def _state() -> Rebuilder:
+    return Rebuilder(counter_pb2.CounterState)
+
+
+# Each function of the author's that answers no list: how it is given, and what
+# reaches it.
+NOT_LISTS = {
+    "state": lambda fn: _applying(Rebuilder(fn)),
+    "apply": lambda fn: _applying(_state().apply(INCREASED, fn)),
+    "apply with context": lambda fn: _applying(
+        _state().apply_with_context(INCREASED, fn)
+    ),
+    "projection": lambda fn: (ProjectorDispatch("p", fn), fx.delivery("counter", 1)),
+    "fold": lambda fn: (
+        ProjectorDispatch("p", dict).on_event(INCREASED, fn),
+        fx.delivery("counter", 1),
+    ),
+}
+
+
+@pytest.mark.parametrize("place", NOT_LISTS)
+@pytest.mark.parametrize("function", [yielding, functools.partial(yielding, 1)])
+def test_a_generator_where_no_list_is_answered_is_refused(place, function):
+    with pytest.raises(CodedError) as refused:
+        NOT_LISTS[place](function)
+    assert (refused.value.code, refused.value.extras) == (
+        "FUNCTION_YIELDS",
+        {"function": f"{__name__}.yielding"},
+    )
+
+
+@pytest.mark.parametrize("place", NOT_LISTS)
+def test_a_generator_that_comes_back_where_no_list_is_answered_is_a_defect(place):
+    # A wrapped function looks like any other until it is called.
+    code, grpc, args = _failure(*NOT_LISTS[place](hidden))
+    assert grpc == GrpcCode.INTERNAL
+    named = f"{__name__}.hidden"
+    assert (code, args.get("function")) == ("FUNCTION_YIELDS", named) or (
+        args.get("cause"),
+        args.get("cause.function"),
+    ) == ("FUNCTION_YIELDS", named)
+
+
+def test_a_finisher_may_yield_what_it_publishes():
+    # It answers a list, so it is run to its end.
+    parts = fx.delivery("counter", 1)
+    (answer,) = fx.dispatch(_projector(yielding), parts)
+    assert list(answer.publish) == [pack(EVENT)]

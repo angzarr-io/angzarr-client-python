@@ -58,11 +58,12 @@ DUPLICATE_COMPONENT = _key(AngzarrReason.ANGZARR_REASON_DUPLICATE_COMPONENT)
 # The router's own keys, for what the spec gives none: a stream's delete or
 # end that a handler has no answer for (event-receivers.md section 2.2), a
 # cover naming an edition, a call whose parts do not make a whole one, and an
-# author's function that is async.
+# author's function that is async, or yields where it answers no list.
 ANSWER_UNWRITTEN = "ANSWER_UNWRITTEN"
 UNKNOWN_EDITION = "UNKNOWN_EDITION"
 CALL_NOT_WHOLE = "CALL_NOT_WHOLE"
 FUNCTION_ASYNC = "FUNCTION_ASYNC"
+FUNCTION_YIELDS = "FUNCTION_YIELDS"
 
 
 class GrpcCode(enum.IntEnum):

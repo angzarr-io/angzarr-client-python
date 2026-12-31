@@ -64,7 +64,7 @@ from .errors import (
     pack,
     unknown_type,
 )
-from .plain import answer_of, plain_function
+from .plain import answer_of, no_list_function, no_list_of, plain_function
 from .root import check_stream
 
 # A continuation step: run on the state with every earlier event of the
@@ -153,14 +153,14 @@ class Rebuilder:
     appliers: dict[str, Applier] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        plain_function(self.factory)
+        no_list_function(self.factory)
 
     def apply(
         self, full_name: str, thunk: Callable[[object, any_pb2.Any], None]
     ) -> Rebuilder:
         """Register an applier ``(state, event)`` for one event type."""
-        plain_function(thunk)
-        self.appliers[full_name] = lambda state, event, _ctx: answer_of(
+        no_list_function(thunk)
+        self.appliers[full_name] = lambda state, event, _ctx: no_list_of(
             thunk, state, event
         )
         return self
@@ -168,7 +168,7 @@ class Rebuilder:
     def apply_with_context(self, full_name: str, thunk: Applier) -> Rebuilder:
         """Register an applier ``(state, event, PageContext)`` for one event
         type: it also reads the event's book cover, sequence and meta."""
-        self.appliers[full_name] = plain_function(thunk)
+        self.appliers[full_name] = no_list_function(thunk)
         return self
 
     def rebuild(self, history: History):

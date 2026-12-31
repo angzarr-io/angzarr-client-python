@@ -42,7 +42,7 @@ from .context import (
     written,
 )
 from .errors import ANSWER_UNWRITTEN, FOLD_FAILED, RETRYABLE, CodedError, of_kind
-from .plain import answer_of, plain_function
+from .plain import answer_of, no_list_function, no_list_of, plain_function
 
 _log = logging.getLogger(__name__)
 
@@ -70,7 +70,7 @@ class ProjectorDispatch:
     kind = types_pb2.COMPONENT_KIND_PROJECTOR
 
     def __post_init__(self) -> None:
-        plain_function(self.factory)
+        no_list_function(self.factory)
 
     def for_aggregates(self, *aggregates: str) -> ProjectorDispatch:
         """Fold only books whose cover names one of ``aggregates``."""
@@ -81,7 +81,7 @@ class ProjectorDispatch:
         """Register the fold ``(projection, event, PageContext)`` of one
         event type: it reads the event's whole context, as delivered
         (decision 14.61)."""
-        self.events[full_name] = plain_function(thunk)
+        self.events[full_name] = no_list_function(thunk)
         return self
 
     def finish(self, thunk: FinishThunk) -> ProjectorDispatch:
@@ -101,7 +101,7 @@ class ProjectorDispatch:
         finisher publishes, none without one. The answer names the event by
         its sequence."""
         known_edition(call_.cover)
-        projection = answer_of(self.factory)
+        projection = no_list_of(self.factory)
         ctx = PageContext.of(call_.cover, call_.event)
         if not self.aggregates or call_.cover.aggregate in self.aggregates:
             self._fold(projection, call_.event, ctx)
@@ -134,7 +134,7 @@ class ProjectorDispatch:
         readable(page.serialization, event.type_url)
         try:
             with handling(ctx):
-                written(event, answer_of)(thunk, projection, event, ctx)
+                written(event, no_list_of)(thunk, projection, event, ctx)
         except CodedError as failed:
             if failed.code == ANSWER_UNWRITTEN or failed.grpc in RETRYABLE:
                 # Not written, or a failure that says it may pass: as it is,
