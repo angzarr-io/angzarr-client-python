@@ -103,7 +103,7 @@ def run_child(
     with host._ending_in_time(grace, until=_stdin_ends) as wait_until_told:
         try:
             address = host.start(address)
-            _log.info("child_started", extra={log_fields.ADDRESS: address})
+            _log.info("child_started", extra={log_fields.LISTEN: address})
             wait_until_told()
         finally:
             host.stop(grace)

@@ -454,7 +454,10 @@ def test_an_error_whose_text_cannot_travel_arrives_under_its_status_and_key(
         (
             "ERROR",
             "error_shortened",
-            {log_fields.ERROR_TYPE: "LEDGER_FAILED", log_fields.ERROR_MESSAGE: whole},
+            {
+                log_fields.ERROR_TYPE: "LEDGER_FAILED",
+                log_fields.EXCEPTION_MESSAGE: whole,
+            },
             None,
         )
     ]
@@ -785,7 +788,7 @@ def test_run_logs_start_and_shutdown_and_restores_signal_handlers(exits, logged)
     assert outcome["code"] == grpc.StatusCode.UNAVAILABLE
     # Its handler still runs, and Python's own exit would wait for it.
     assert exits == [0]
-    address = logged()[0][2][log_fields.ADDRESS]
+    address = logged()[0][2][log_fields.LISTEN]
     assert address.startswith("127.0.0.1:")
     assert logged() == [
         (
@@ -793,7 +796,7 @@ def test_run_logs_start_and_shutdown_and_restores_signal_handlers(exits, logged)
             "server_started",
             {
                 log_fields.SERVICES: [COMPONENT_SERVICE, COMMAND_HANDLER_SERVICE],
-                log_fields.ADDRESS: address,
+                log_fields.LISTEN: address,
             },
             None,
         ),

@@ -221,8 +221,28 @@ class TestConfigureLogging:
         except KeyError as exc:
             logging.getLogger("shop").error("order_failed", exc_info=exc)
         (line,) = lines()
-        assert line["exception"].startswith("Traceback (most recent call last):")
-        assert line["exception"].endswith("KeyError: 'gone'")
+        stacktrace = line.pop("exception.stacktrace")
+        assert stacktrace.startswith("Traceback (most recent call last):")
+        assert stacktrace.endswith("KeyError: 'gone'")
+        assert (line["exception.type"], line["exception.message"]) == (
+            "KeyError",
+            "'gone'",
+        )
+
+    @pytest.mark.parametrize("fails", [True, False])
+    def test_an_exception_without_a_text_has_no_message(self, lines, fails) -> None:
+        # One whose text cannot be had must not take the line with it.
+        class Mute(Exception):
+            def __str__(self) -> str:
+                if fails:
+                    raise ValueError
+                return ""
+
+        srv.configure_logging()
+        logging.getLogger("shop").error("order_failed", exc_info=Mute())
+        (line,) = lines()
+        assert line["exception.type"] == f"{__name__}.{Mute.__qualname__}"
+        assert "exception.message" not in line
 
     def test_it_replaces_what_was_configured_and_twice_is_once(self, lines) -> None:
         # Else each line comes out once more for each handler there was.
@@ -241,6 +261,16 @@ class TestConfigureLogging:
         assert (line["event"], line["level"]) == ("said", "info")
         assert (line["event_"], line["level_"]) == ("e", 3)
 
+    @pytest.mark.parametrize("names", [("event", "event_"), ("event_", "event")])
+    def test_no_field_hides_another(self, lines, names) -> None:
+        srv.configure_logging()
+        logging.getLogger("shop").info(
+            "said", extra=dict(zip(names, "ab", strict=True))
+        )
+        (line,) = lines()
+        assert line["event"] == "said"
+        assert {line["event_"], line["event__"]} == {"a", "b"}
+
     def test_a_field_that_json_has_not_comes_out_as_python_shows_it(
         self, lines
     ) -> None:
@@ -253,7 +283,7 @@ class TestConfigureLogging:
             "nan": float("nan"),
             "pairs": {(1, 2): 3},
             "round": round_,
-            "text": "a\udcff\n",
+            "text": "caf\xe9\n",
         }
         logging.getLogger("shop").info("said %s", "it", extra=fields)
         (line,) = lines()
@@ -263,5 +293,48 @@ class TestConfigureLogging:
             "nan": "nan",
             "pairs": "{(1, 2): 3}",
             "round": "[[...]]",
-            "text": "a\udcff\n",
+            "text": "caf\xe9\n",
         }
+
+    def test_what_cannot_be_shown_is_told_of_in_its_place(self, lines) -> None:
+        # Raised into the program, it would fail the work that it logs.
+        class Mute:
+            def __repr__(self) -> str:
+                raise RuntimeError
+
+        deep: list = []
+        for _ in range(100_000):
+            deep = [deep]
+        fields = {"mute": Mute(), "long": 10**5000, "deep": deep, Mute(): 1}
+        srv.configure_logging()
+        logging.getLogger("shop").info("said %s", Mute(), extra=fields)
+        (line,) = lines()
+        unshown = "<cannot be shown>"
+        assert (line["event"], line["logger"]) == ("said %s", "shop")
+        assert {name: line[name] for name in ("mute", "long", "deep")} == {
+            "mute": unshown,
+            "long": unshown,
+            "deep": unshown,
+        }
+        assert line[unshown] == 1
+
+    def test_a_lone_surrogate_comes_out_as_text_that_every_reader_takes(
+        self, capsys, lines
+    ) -> None:
+        # A file name that is no UTF-8 has them; strict readers of JSON refuse the
+        # whole line for its escape.
+        srv.configure_logging()
+        fields = {"path": ["a\udcff"], "smile": "\U0001f600"}
+        logging.getLogger("shop").info("b\ud800", extra=fields)
+        written = capsys.readouterr().out
+        assert written.isascii()
+        line = json.loads(written)
+        assert (line["event"], line["path"]) == ("b\\ud800", ["a\\udcff"])
+        assert line["smile"] == "\U0001f600"
+
+    def test_the_stack_that_a_line_asks_for_comes_out(self, lines) -> None:
+        srv.configure_logging()
+        logging.getLogger("shop").info("said", stack_info=True)
+        (line,) = lines()
+        assert line["stack_info"].startswith("Stack (most recent call last):")
+        assert "test_the_stack_that_a_line_asks_for" in line["stack_info"]

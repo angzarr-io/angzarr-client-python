@@ -280,7 +280,7 @@ class _Dispatcher:
                 "error_shortened",
                 extra={
                     log_fields.ERROR_TYPE: failure.code,
-                    log_fields.ERROR_MESSAGE: _printable(str(failure)),
+                    log_fields.EXCEPTION_MESSAGE: _printable(str(failure)),
                 },
             )
         details = status.SerializeToString()
@@ -694,7 +694,7 @@ class ComponentHost:
                     "server_started",
                     extra={
                         log_fields.SERVICES: self.services,
-                        log_fields.ADDRESS: self.address,
+                        log_fields.LISTEN: self.address,
                     },
                 )
                 wait_until_told()

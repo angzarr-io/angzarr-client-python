@@ -69,7 +69,8 @@ host.run()   # binds the transport the environment selects; stops on SIGTERM / S
 The library logs through Python's `logging`, under its modules' names
 (`angzarr.host`, ...): each line is a stable key, everything variable a field in
 `extra`, whose names have dots (`angzarr.message.type`). It configures nothing
-itself. `configure_logging()` writes each line from info on, yours too, to stdout
+itself: without a setup Python prints warnings and errors to stderr, as the bare
+key. `configure_logging()` writes each line from info on, yours too, to stdout
 as a JSON object. To send them elsewhere, give the root logger another handler
 instead:
 

@@ -21,25 +21,26 @@ from angzarr import _log_fields as log_fields
 PACKAGE = Path(angzarr.__file__).parent
 WRITES = {"debug", "info", "warning", "error", "exception", "critical", "log"}
 
-# Each key, and its fields: what who reads the log goes by.
+# Each key, and its fields, by the names that angzarr-project's
+# docs/design/logging.md section 2 has: what who reads the log goes by.
 LINES = {
     "applier_escaped": set(),
     "async_loop_left": set(),
-    "child_started": {log_fields.ADDRESS},
+    "child_started": {"angzarr.listen"},
     "dispatch_failed": set(),
-    "error_shortened": {log_fields.ERROR_TYPE, log_fields.ERROR_MESSAGE},
-    "event_without_handler": {log_fields.MESSAGE_TYPE},
+    "error_shortened": {"error.type", "exception.message"},
+    "event_without_handler": {"angzarr.message.type"},
     "handler_escaped": set(),
-    "readiness_probe_failed": {log_fields.PROBE},
-    "readiness_probe_panicked": {log_fields.PROBE},
-    "readiness_probe_timed_out": {log_fields.PROBE},
-    "server_shutdown": {log_fields.SERVICES},
-    "server_started": {log_fields.ADDRESS, log_fields.SERVICES},
+    "readiness_probe_failed": {"angzarr.probe"},
+    "readiness_probe_panicked": {"angzarr.probe"},
+    "readiness_probe_timed_out": {"angzarr.probe"},
+    "server_shutdown": {"angzarr.services"},
+    "server_started": {"angzarr.listen", "angzarr.services"},
     "validation_rejected": {
-        log_fields.ERROR_TYPE,
-        log_fields.FIELD,
-        log_fields.PREDICATE,
-        log_fields.STATUS_CODE,
+        "error.type",
+        "angzarr.field",
+        "angzarr.predicate",
+        "rpc.status_code",
     },
 }
 
@@ -79,6 +80,9 @@ def test_a_line_is_a_key_and_fields_that_no_record_has(line):
     assert re.fullmatch("[a-z]+(_[a-z]+)+", key)
     assert {word.arg for word in line.keywords} <= {"extra", "exc_info"}
     fields = dict.fromkeys(_fields(line))
+    # An exception that goes with the line has its own text.
+    given = {word.arg for word in line.keywords}
+    assert not ("exc_info" in given and "exception.message" in fields)
     assert all("." in field for field in fields)
     # Raises for a name that a record has.
     logging.getLogger("any").makeRecord("any", 0, "", 0, key, (), None, extra=fields)

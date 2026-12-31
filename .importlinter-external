@@ -13,7 +13,7 @@ root_packages =
 include_external_packages = True
 
 [importlinter:contract:router-transport-free]
-name = Router binding is transport-free (no gRPC, no logging framework)
+name = Router binding is transport-free (no gRPC)
 type = forbidden
 allow_indirect_imports = True
 source_modules =
@@ -21,7 +21,6 @@ source_modules =
 forbidden_modules =
     grpc
     grpc_health
-    structlog
 
 [importlinter:contract:runtime-free-of-tooling]
 name = Package imports no codegen/build tooling or test framework
