@@ -37,6 +37,7 @@ def test_generated_protos_import_under_the_package(tmp_path):
         "io/angzarr/v1/types_pb2.pyi",
         "io/angzarr/component/v1/command_handler_pb2_grpc.py",
         "io/angzarr/component/v1/policy_pb2_grpc.py",
+        "io/angzarr/scheduler/v1/scheduler_pb2.py",
         "io/angzarr/transport/embedded/v1/child_protocol_pb2.py",
         "io/angzarr/transport/distributed/v1/command_handler_pb2_grpc.py",
         "sererr/v1/sererr_pb2.py",

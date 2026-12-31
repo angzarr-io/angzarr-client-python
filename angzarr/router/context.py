@@ -1,6 +1,6 @@
 """What business code is handed: the context of the command or fact it
-handles (:class:`CommandContext`), the place of the page it folds or reacts
-to (:class:`PageContext`); and the fold every component shares (decision
+handles (:class:`CommandContext`), the place of the page it folds
+(:class:`PageContext`); and the fold every component shares (decision
 14.40: the starting state, then every page given, in order)."""
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from .errors import (
 )
 from .plain import no_list_of
 
-# An applier, or a projector's fold: (state, event Any, its PageContext).
+# An applier: (state, event Any, its PageContext).
 Applier = Callable[[object, any_pb2.Any, "PageContext"], None]
 
 # The fully-qualified names of what is left of a deleted stream, its
@@ -289,8 +289,7 @@ class PageContext:
     (None when it carries none), the page's sequence and its meta (None when it carries none).
     An applier sees an event's meta as its coordinator stamps it, at decide
     time (the decision's own events, folded with
-    :meth:`CommandContext.event_meta`) and on replay alike. A policy reads
-    its trigger's correlation here (decision 14.36)."""
+    :meth:`CommandContext.event_meta`) and on replay alike."""
 
     cover: types_pb2.Cover | None = None
     sequence: types_pb2.Sequence = field(default_factory=types_pb2.Sequence)

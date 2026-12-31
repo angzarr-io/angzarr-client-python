@@ -133,6 +133,7 @@ markers = [
 source_paths = [
     "angzarr/_ids.py",
     "angzarr/_metadata.py",
+    "angzarr/_times.py",
     "angzarr/builder.py",
     "angzarr/child.py",
     "angzarr/client.py",
@@ -147,13 +148,16 @@ source_paths = [
     "angzarr/validation.py",
     "angzarr/wrappers.py",
     "angzarr/router/aggregate.py",
+    "angzarr/router/alarm.py",
     "angzarr/router/calls.py",
     "angzarr/router/context.py",
     "angzarr/router/errors.py",
+    "angzarr/router/event_context.py",
     "angzarr/router/policy.py",
     "angzarr/router/projector.py",
     "angzarr/router/root.py",
     "angzarr/router/router.py",
+    "angzarr/router/times.py",
     "angzarr/router/upcaster.py",
 ]
 pytest_add_cli_args_test_selection = ["tests/"]

@@ -137,8 +137,9 @@ counter = (
 )
 
 # A projector over several source aggregates. Each handler is
-# (view, event, ctx): ctx is the event's PageContext (its cover, sequence
-# and whole EventMeta). The view is made anew for each event; finish answers
+# (view, event, ctx): ctx is the event's ProjectionContext (source_root, the
+# stream it is from; sequence, its number there; recorded_at; correlation_id;
+# meta, its whole EventMeta). The view is made anew for each event; finish answers
 # the messages to publish of it, and without one nothing is published.
 totals = (
     ProjectorDispatch("totals", TotalsView)
@@ -150,7 +151,8 @@ host = ComponentHost(program_version=__version__)
 host.add_projector(totals, describe(totals, program_version=__version__))
 
 # A policy: its source aggregate per handler, and what it sends. A handler
-# is (event, ctx) and returns its outputs, each a command(root, message) or a
+# is (event, ctx), ctx a PolicyContext: as a projector's, without the sequence,
+# which is angzarr's to order by and no business data. It returns its outputs, each a command(root, message) or a
 # fact(root, message). A command of its that is refused comes back to
 # on_refused, with the event that led to it (ctx.event); it answers one fact,
 # for the stream of that event, or None.
@@ -161,6 +163,17 @@ reserve = (
     .on_refused(lambda cmd, refusal, ctx: RecordUnavailable())
 )
 ```
+
+A policy sets an alarm for a stream with `alarm(ctx.source_root, "turn", at)` and
+cancels it with `cancel_alarm(ctx.source_root, "turn")`, among its outputs; it
+declares the scheduler's commands it uses,
+`.sending("io.angzarr.scheduler.v1.ArmAlarm", "io.angzarr.scheduler.v1.CancelAlarm")`.
+`at` is a `datetime` with its zone; one without is refused
+(`TIME_WITHOUT_ZONE`). Once it is reached, the stream's aggregate is sent the
+fact `io.angzarr.scheduler.v1.RecordAlarm`.
+
+An aggregate ends a stream by answering `end_stream()` last:
+`return [Retired(), end_stream()]`.
 
 A policy and a projector are also handed the delete of a stream
 (`io.angzarr.v1.StreamDeleted`) and its end (`io.angzarr.v1.StreamEnded`), each

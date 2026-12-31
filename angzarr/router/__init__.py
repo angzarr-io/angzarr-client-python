@@ -12,7 +12,14 @@ checks, descriptor validation, output checks and stamping, conflict
 judgement) is the coordinator's. The handler-contract tier of
 angzarr-project is its complete contract."""
 
-from .aggregate import AggregateDispatch, Emit, NotIdempotent, Rebuilder
+from .aggregate import (
+    AggregateDispatch,
+    Emit,
+    NotIdempotent,
+    Rebuilder,
+    end_stream,
+)
+from .alarm import Alarm, CancelledAlarm, alarm, cancel_alarm
 from .calls import Delivery, EventCall, HandleCall, History, RecordCall
 from .context import (
     CommandContext,
@@ -30,6 +37,7 @@ from .errors import (
     any_decode_error,
     pack,
 )
+from .event_context import PolicyContext, ProjectionContext, StreamRoot
 from .policy import PolicyDispatch, RefusalContext, command, fact
 from .projector import ProjectorDispatch
 from .router import Router
@@ -37,7 +45,9 @@ from .upcaster import UpcasterDispatch
 
 __all__ = [
     "AggregateDispatch",
+    "Alarm",
     "Bug",
+    "CancelledAlarm",
     "CodedError",
     "CommandContext",
     "Delivery",
@@ -48,7 +58,9 @@ __all__ = [
     "History",
     "NotIdempotent",
     "PageContext",
+    "PolicyContext",
     "PolicyDispatch",
+    "ProjectionContext",
     "ProjectorDispatch",
     "Rebuilder",
     "RecordCall",
@@ -56,12 +68,16 @@ __all__ = [
     "Refused",
     "RetryableBug",
     "Router",
+    "StreamRoot",
     "UnclassifiedError",
     "UpcasterDispatch",
+    "alarm",
     "any_decode_error",
+    "cancel_alarm",
     "command",
     "current_cover",
     "current_page",
+    "end_stream",
     "fact",
     "pack",
 ]

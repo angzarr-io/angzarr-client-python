@@ -28,11 +28,13 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import KW_ONLY, dataclass, field
+from uuid import UUID
 
 from google.protobuf import any_pb2
 
 from ..proto.io.angzarr.component.v1 import policy_pb2 as cpb
 from ..proto.io.angzarr.v1 import reason_args, types_pb2
+from .alarm import Alarm, CancelledAlarm
 from .calls import EventCall, field_of
 from .context import (
     PageContext,
@@ -46,31 +48,43 @@ from .context import (
     written,
 )
 from .errors import NO_REFUSAL_HANDLER, CodedError
+from .event_context import PolicyContext, StreamRoot
 from .plain import answer_of, plain_function
 
 # Business code's shapes:
-#   event:    (event Any, PageContext of it) -> iterable of Output
+#   event:    (event Any, PolicyContext) -> iterable of Output, Alarm and
+#             CancelledAlarm
 #   refused:  (command Any, refusal Any, RefusalContext) -> a fact | None
-PolicyEventThunk = Callable[[any_pb2.Any, PageContext], Iterable]
+PolicyEventThunk = Callable[[any_pb2.Any, PolicyContext], Iterable]
 RefusalThunk = Callable[[any_pb2.Any, any_pb2.Any, "RefusalContext"], object]
 
 
-def command(root: types_pb2.UUID | None, payload) -> cpb.Output:
+# A destination stream's root, as an author has it; None is left for the
+# coordinator to refuse.
+Root = StreamRoot | UUID | types_pb2.UUID | None
+
+
+def _to(root: Root, output: cpb.Output) -> cpb.Output:
+    """``output`` for the stream rooted at ``root``."""
+    if isinstance(root, StreamRoot):
+        root = root.uuid
+    if isinstance(root, UUID):
+        root = types_pb2.UUID(value=root.bytes)
+    if root is not None:
+        output.cover.root.CopyFrom(root)
+    return output
+
+
+def command(root: Root, payload) -> cpb.Output:
     """A command for the destination stream rooted at ``root``: an Output in
     the command arm (decision 14.91). Its cause is the router's to name."""
-    output = cpb.Output(command=as_any(payload))
-    if root is not None:
-        output.cover.root.CopyFrom(root)
-    return output
+    return _to(root, cpb.Output(command=as_any(payload)))
 
 
-def fact(root: types_pb2.UUID | None, payload) -> cpb.Output:
+def fact(root: Root, payload) -> cpb.Output:
     """A fact for the destination stream rooted at ``root``: an Output in
     the fact arm (decision 14.91). Its cause is the router's to name."""
-    output = cpb.Output(fact=as_any(payload))
-    if root is not None:
-        output.cover.root.CopyFrom(root)
-    return output
+    return _to(root, cpb.Output(fact=as_any(payload)))
 
 
 def caused_by(outputs: Iterable, cause: types_pb2.Sequence) -> list[cpb.Output]:
@@ -80,6 +94,8 @@ def caused_by(outputs: Iterable, cause: types_pb2.Sequence) -> list[cpb.Output]:
     handed the handler."""
     named = []
     for output in outputs or ():
+        if isinstance(output, (Alarm, CancelledAlarm)):
+            output = output.output()
         copy = cpb.Output()
         copy.CopyFrom(output)
         copy.cause.CopyFrom(cause)
@@ -91,14 +107,14 @@ def caused_by(outputs: Iterable, cause: types_pb2.Sequence) -> list[cpb.Output]:
 class RefusalContext:
     """What an event handler's one refusal callback is handed beside the
     refused command's payload and its refusal: the full context, read-only
-    (decision 46, Q1). ``trigger`` is the place of the event the handler
-    reacted to (its cover, sequence and meta: the event the refused command's
-    provenance names); ``command`` the refused command exactly as it was sent
+    (decision 46, Q1). ``trigger`` is the context of the event the handler
+    reacted to (the one the refused command's provenance names), as the handler
+    had it; ``command`` the refused command exactly as it was sent
     (its cover, provenance and identity); ``event`` that event itself, whole
     and packed, a StreamDeleted once its stream was deleted, None where the
     refusal carries none."""
 
-    trigger: PageContext
+    trigger: PolicyContext
     command: types_pb2.CommandBook
     event: any_pb2.Any | None = None
 
@@ -121,23 +137,25 @@ def trigger_page(trigger: types_pb2.EventBook, command_book: types_pb2.CommandBo
 
 def refusal_context(
     trigger: types_pb2.EventBook | None, command_book: types_pb2.CommandBook
-) -> RefusalContext:
+) -> tuple[RefusalContext, PageContext]:
     """A refusal callback's context, from a RefusedCommand's trigger book and
-    command (either may be absent: the router guards no envelope)."""
+    command (either may be absent: the router guards no envelope), and the place
+    of its event."""
     page = trigger_page(trigger, command_book) if trigger is not None else None
     cover = field_of(trigger, "cover") if trigger is not None else None
-    context = PageContext(cover) if page is None else PageContext.of(cover, page)
+    place = PageContext(cover) if page is None else PageContext.of(cover, page)
     event = page_event(page) if page is not None else None
-    return RefusalContext(context, command_book, event)
+    return RefusalContext(PolicyContext.of(place), command_book, event), place
 
 
 def refused_parts(refused: types_pb2.RefusedCommand):
     """A RefusedCommand's refused command (as sent), its payload, its typed
-    refusal and the callback's :class:`RefusalContext`."""
+    refusal, the callback's :class:`RefusalContext` and the place of the event
+    that led to it."""
     sent = refused.command
     payload = sent.page.payload
-    context = refusal_context(field_of(refused, "trigger"), sent)
-    return payload, refused.refusal, context
+    context, place = refusal_context(field_of(refused, "trigger"), sent)
+    return payload, refused.refusal, context, place
 
 
 def no_refusal_handler(payload: any_pb2.Any) -> CodedError:
@@ -168,10 +186,11 @@ class PolicyDispatch:
     def on_event(
         self, aggregate: str, full_name: str, thunk: PolicyEventThunk
     ) -> PolicyDispatch:
-        """Register the reaction ``(event, PageContext)`` to an event type
+        """Register the reaction ``(event, PolicyContext)`` to an event type
         that ``aggregate`` records, which makes ``aggregate`` one of its
-        sources. It reads its trigger's whole context, as delivered (decision
-        14.61), and answers its outputs."""
+        sources. It answers its outputs: commands and facts
+        (:func:`command`, :func:`fact`) and alarms (:func:`~.alarm.alarm`,
+        :func:`~.alarm.cancel_alarm`)."""
         plain_function(thunk)
         if aggregate not in self.input_aggregates:
             self.input_aggregates.append(aggregate)
@@ -219,7 +238,9 @@ class PolicyDispatch:
         readable(page.serialization, event.type_url)
 
         def reaction() -> list[cpb.Output]:
-            return caused_by(answer_of(thunk, event, ctx), ctx.sequence)
+            return caused_by(
+                answer_of(thunk, event, PolicyContext.of(ctx)), ctx.sequence
+            )
 
         response.outputs.extend(call(ctx, written(event, reaction)))
         return response
@@ -234,7 +255,7 @@ class PolicyDispatch:
         ``ANGZARR_REASON_NO_REFUSAL_HANDLER`` naming the refused command's
         type URL (C-0670)."""
         known_edition(refused.command.cover, refused.trigger.cover)
-        payload, refusal, context = refused_parts(refused)
+        payload, refusal, context, place = refused_parts(refused)
         if self.refused is None:
             raise no_refusal_handler(payload)
         readable(refused.command.page.serialization, payload.type_url)
@@ -246,5 +267,5 @@ class PolicyDispatch:
             answer = answer_of(self.refused, payload, refusal, context)
             return None if answer is None else as_any(answer)
 
-        fact = call(context.trigger, compensation)
+        fact = call(place, compensation)
         return cpb.HandleRefusalResponse(compensation=fact)

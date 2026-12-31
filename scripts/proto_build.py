@@ -9,7 +9,8 @@ Used by the wheel build hook (hatch_build.py) and the just recipes, so a
   modules under angzarr/proto/, generated with grpcio-tools (protoc
   and the gRPC plugin; no network), imports rerooted under
   ``angzarr.proto``: core (``io.angzarr.v1``), the component
-  contract (``io.angzarr.component.v1``) and both transports
+  contract (``io.angzarr.component.v1``), the scheduler's messages
+  (``io.angzarr.scheduler.v1``) and both transports
   (``io.angzarr.transport.{embedded,distributed}.v1``; decision 14.64);
   with them, for each package with reason keys, each key's args and status,
   read from its ``(io.angzarr.v1.reason)`` option (decisions 14.60 and
@@ -41,6 +42,7 @@ FIXTURE_OUT = ROOT / "tests" / "router" / "gen"
 PROJECT_TREES = (
     "io/angzarr/v1",
     "io/angzarr/component",
+    "io/angzarr/scheduler",
     "io/angzarr/transport",
     "io/cloudevents",
     "sererr",

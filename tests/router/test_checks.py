@@ -28,6 +28,8 @@ from angzarr.router import (
     ProjectorDispatch,
     Rebuilder,
     RecordCall,
+    current_page,
+    end_stream,
     pack,
 )
 
@@ -412,8 +414,8 @@ def test_an_end_without_an_answer_is_unimplemented(kind, page, name, registered)
 def test_an_end_is_handed_to_its_handler(kind, page, name):
     seen: list = []
 
-    def told(event, ctx):
-        seen.append((fx.type_name(event), ctx.sequence.sequence))
+    def told(event, _ctx):
+        seen.append((fx.type_name(event), current_page().sequence.sequence))
         return []
 
     handler, parts = kind(**{name: told})
@@ -436,7 +438,7 @@ def test_an_aggregate_is_handed_no_end_and_records_one_unfolded():
     ended = handler_pb2.HandleRequest(event=_ended_page())
 
     def finish(_command, state, _ctx):
-        return Emit.of(counter_pb2.Increased(), types_pb2.StreamEnded())
+        return [counter_pb2.Increased(), end_stream()]
 
     folded: list = []
     rebuilder = Rebuilder(counter_pb2.CounterState)

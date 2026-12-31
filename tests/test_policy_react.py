@@ -11,6 +11,8 @@ without a callback answers.
 
 from __future__ import annotations
 
+from uuid import UUID
+
 import pytest
 
 from angzarr.proto.io.angzarr.v1 import reason_args, types_pb2
@@ -20,7 +22,9 @@ from angzarr.router import (
     PolicyDispatch,
     Refused,
     Router,
+    StreamRoot,
     command,
+    current_page,
     fact,
     pack,
 )
@@ -54,7 +58,7 @@ def _reserving(seen: list | None = None) -> PolicyDispatch:
 
     def refused(command_payload, refusal, ctx):
         if seen is not None:
-            seen.append((command_payload, refusal, ctx))
+            seen.append((command_payload, refusal, ctx, current_page()))
         return order_pb2.RecordStockUnavailable(item="apple")
 
     return (
@@ -128,10 +132,11 @@ def test_a_refusal_is_answered_with_the_one_fact_the_callback_returns():
     seen: list = []
     answer = _reserving(seen).handle_refusal(_refused_command(5))
     assert answer.compensation == pack(order_pb2.RecordStockUnavailable(item="apple"))
-    payload, refusal, ctx = seen[0]
+    payload, refusal, ctx, page = seen[0]
     assert payload.type_url == "/orders.v1.ReserveStock"
     assert refusal.type_url == "/orders.v1.ItemOutOfStock"
-    assert ctx.trigger.sequence.sequence == 5
+    assert page.sequence.sequence == 5
+    assert ctx.trigger.source_root == StreamRoot("order", UUID(bytes=SOURCE.value))
     assert ctx.command.cover.aggregate == "inventory"
     # The whole event, so what a compensation needs is not asked for again.
     assert ctx.event == pack(order_pb2.OrderPlaced())

@@ -40,7 +40,9 @@ from angzarr.router import (
     Emit,
     HandleCall,
     PageContext,
+    PolicyContext,
     PolicyDispatch,
+    ProjectionContext,
     ProjectorDispatch,
     Rebuilder,
     RecordCall,
@@ -48,6 +50,7 @@ from angzarr.router import (
     RetryableBug,
     UnclassifiedError,
     command,
+    current_page,
     pack,
 )
 from angzarr.router.context import decode
@@ -410,17 +413,19 @@ def projected_count(answer: projector_pb2.ProjectResponse) -> int:
     return counter_pb2.CounterState.FromString(published.value).count
 
 
-def _read_back(ctx: PageContext) -> tuple:
-    """What a handler's page context holds: its book's root, its sequence
-    and its whole metadata."""
-    root = ctx.cover.root.value if ctx.cover is not None else b""
-    return (root, ctx.sequence.sequence, ctx.meta)
+def _read_back(ctx: PolicyContext | ProjectionContext) -> tuple:
+    """What a handler can read of its event: the root of its stream, its
+    sequence and its whole metadata. A policy's own context holds no sequence:
+    it is the running dispatch's."""
+    at = current_page().sequence.sequence
+    assert getattr(ctx, "sequence", at) == at
+    return (ctx.source_root.uuid.bytes, at, ctx.meta)
 
 
 def tracking_projector(seen: list) -> ProjectorDispatch:
     """Every Increased fold records its book's root and its sequence."""
 
-    def increased(_projection, _event, ctx: PageContext):
+    def increased(_projection, _event, ctx: ProjectionContext):
         root, sequence, _meta = _read_back(ctx)
         seen.append((root, sequence))
 
@@ -456,8 +461,8 @@ def order_policy(seen: list[int]) -> PolicyDispatch:
     for "inventory", rooted at :data:`RESERVE_ROOT`, recording its trigger's
     sequence."""
 
-    def increased(_event, ctx: PageContext):
-        seen.append(ctx.sequence.sequence)
+    def increased(_event, _ctx: PolicyContext):
+        seen.append(current_page().sequence.sequence)
         return [_reserve_output()]
 
     return PolicyDispatch("order-policy").on_event(
@@ -468,7 +473,7 @@ def order_policy(seen: list[int]) -> PolicyDispatch:
 def metadata_policy(seen: list) -> PolicyDispatch:
     """The order policy reading back each Increased's whole context."""
 
-    def increased(_event, ctx: PageContext):
+    def increased(_event, ctx: PolicyContext):
         seen.append(_read_back(ctx))
         return [_reserve_output()]
 

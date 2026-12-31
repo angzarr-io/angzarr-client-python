@@ -22,13 +22,13 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from google.protobuf import any_pb2
 from google.protobuf.message import Message
 
 from ..proto.io.angzarr.component.v1 import projector_pb2 as cpb
 from ..proto.io.angzarr.v1 import types_pb2
 from .calls import EventCall
 from .context import (
-    Applier,
     PageContext,
     as_any,
     call,
@@ -42,9 +42,13 @@ from .context import (
     written,
 )
 from .errors import ANSWER_UNWRITTEN, FOLD_FAILED, RETRYABLE, CodedError, of_kind
+from .event_context import ProjectionContext
 from .plain import answer_of, no_list_function, no_list_of, plain_function
 
 _log = logging.getLogger(__name__)
+
+# Folds an event into the projection: (projection, event Any, ProjectionContext).
+Fold = Callable[[object, any_pb2.Any, ProjectionContext], None]
 
 # What the projector publishes of the event it folded:
 # (projection, an EventBook of that event) -> a message | an Any | a list | None.
@@ -63,7 +67,7 @@ class ProjectorDispatch:
     name: str
     factory: Callable[[], object]
     aggregates: list[str] = field(default_factory=list)
-    events: dict[str, Applier] = field(default_factory=dict)
+    events: dict[str, Fold] = field(default_factory=dict)
     finisher: FinishThunk | None = None
     program_version: str = ""
 
@@ -77,10 +81,9 @@ class ProjectorDispatch:
         self.aggregates = list(aggregates)
         return self
 
-    def on_event(self, full_name: str, thunk: Applier) -> ProjectorDispatch:
-        """Register the fold ``(projection, event, PageContext)`` of one
-        event type: it reads the event's whole context, as delivered
-        (decision 14.61)."""
+    def on_event(self, full_name: str, thunk: Fold) -> ProjectorDispatch:
+        """Register the fold ``(projection, event, ProjectionContext)`` of one
+        event type."""
         self.events[full_name] = no_list_function(thunk)
         return self
 
@@ -134,7 +137,9 @@ class ProjectorDispatch:
         readable(page.serialization, event.type_url)
         try:
             with handling(ctx):
-                written(event, no_list_of)(thunk, projection, event, ctx)
+                written(event, no_list_of)(
+                    thunk, projection, event, ProjectionContext.of(ctx)
+                )
         except CodedError as failed:
             if failed.code == ANSWER_UNWRITTEN or failed.grpc in RETRYABLE:
                 # Not written, or a failure that says it may pass: as it is,

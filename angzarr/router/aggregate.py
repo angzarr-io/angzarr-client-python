@@ -92,6 +92,14 @@ class Emit:
         return cls(list(events))
 
 
+def end_stream() -> types_pb2.StreamEnded:
+    """What a handler answers last to end its stream: it keeps its events, its
+    handlers are told, and it takes no other command or fact. It is not
+    reopened. An event after it is the handler's bug, and nothing is
+    recorded."""
+    return types_pb2.StreamEnded()
+
+
 class NotIdempotent(AssertionError):
     """Why a step is not idempotent on its own result
     (:meth:`AggregateDispatch.check_step_idempotent`): a run of it failed
