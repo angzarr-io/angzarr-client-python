@@ -215,6 +215,10 @@ class _Dispatcher:
         seconds: whether all have returned. One that has not cannot be
         stopped, and keeps its thread."""
         self._executor.shutdown(wait=False, cancel_futures=True)
+        return self.at_rest(timeout)
+
+    def at_rest(self, timeout: float) -> bool:
+        """Whether all handlers at work return within ``timeout`` seconds."""
         return not futures.wait(set(self._running), timeout).not_done
 
     async def call(self, context, fn: Callable, request):
@@ -621,6 +625,10 @@ class ComponentHost:
                 self.router.close()
             self._stopped.set()
 
+    def _at_rest(self, timeout: float) -> bool:
+        """Whether no handler is at work any more within ``timeout`` seconds."""
+        return self._dispatcher is None or self._dispatcher.at_rest(timeout)
+
     @contextlib.contextmanager
     def _ending_in_time(
         self, grace: float, until: Callable[[], None] | None = None
@@ -638,7 +646,12 @@ class ComponentHost:
         def end_in_time() -> None:
             stops = signals.heard()
             told.set()
-            if stops and not left.wait((grace or 0) + _WRITE_OUT):
+            if not stops:
+                return
+            ends = time.monotonic() + (grace or 0) + _WRITE_OUT
+            in_time = left.wait(ends - time.monotonic())
+            # Left by an exception, a second interrupt say, with a handler at work.
+            if not in_time or not self._at_rest(max(0.0, ends - time.monotonic())):
                 self._remove_socket()
                 os._exit(0)
 

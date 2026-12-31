@@ -188,7 +188,17 @@ def exits(monkeypatch):
     would end these tests with it."""
     statuses: list[int] = []
     monkeypatch.setattr(os, "_exit", statuses.append)
-    return statuses
+    yield statuses
+    # One that came to its limit later would end the test run, with status 0.
+    _limits_ended()
+
+
+def _limits_ended() -> None:
+    """Wait until no limit on a stop is running any more."""
+    for thread in threading.enumerate():
+        if thread.name == "angzarr-end":
+            thread.join(10)
+            assert not thread.is_alive()
 
 
 @pytest.fixture
@@ -857,6 +867,38 @@ def test_run_honours_a_signal_that_arrives_while_the_host_is_starting(exits):
     assert host.health_status("") == _NOT_SERVING
     # With no handler left at work, the program goes on after it.
     assert exits == []
+
+
+@pytest.mark.parametrize("at_work", [True, False])
+def test_an_interrupt_in_the_stop_leaves_the_limit_to_a_handler_at_work(exits, at_work):
+    # A program that catches the interrupt goes on: the limit is for the handler
+    # alone, whose thread would keep the process, and must not end the program.
+    gate = _Gate()
+    host, _router = _aggregate_host(gate)
+    stop = host.stop
+
+    def interrupted(grace):
+        stop(grace)
+        raise KeyboardInterrupt
+
+    host.stop = interrupted
+    # Kept: a call that nobody holds is cancelled.
+    calls = []
+
+    def script(channel):
+        if at_work:
+            calls.append(_in_flight(channel, _command(), 10))
+            assert gate.entered.wait(5)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            _run_in_main_thread(host, script, grace=0)
+        _limits_ended()
+    finally:
+        gate.release.set()
+    assert gate.entered.is_set() == at_work
+    assert exits == ([0] if at_work else [])
 
 
 def test_run_with_a_failing_start_raises_and_restores_the_signal_handlers(logged):

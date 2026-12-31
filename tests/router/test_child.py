@@ -82,10 +82,10 @@ class Child:
         pytest.fail(f"child not SERVING within {STARTUP_TIMEOUT}s")
 
     def finish(self, how: str = "stdin") -> tuple[int, str, str]:
-        """End the child (closing stdin, or by SIGTERM) and return its exit
+        """End the child (closing stdin, or by SIGTERM or SIGINT) and return its exit
         code, its stdout and its stderr."""
-        if how == "sigterm":
-            self.proc.send_signal(signal.SIGTERM)
+        if how != "stdin":
+            self.proc.send_signal(signal.Signals[how.upper()])
         out, err = self.proc.communicate(timeout=30)
         return self.proc.returncode, out.decode(), err.decode()
 
@@ -215,9 +215,39 @@ def test_a_main_thread_that_is_held_does_not_keep_the_process(
 
 
 @pytest.mark.parametrize("runs", ["child", "run"])
-def test_a_signal_to_a_fork_does_not_stop_the_host(tmp_path, runs):
-    # A handler may fork a worker, and end it by a signal: the worker has the
-    # host's signal handling, and must not tell the host of its own.
+def test_a_second_interrupt_does_not_lift_the_limit(tmp_path, runs):
+    # Ctrl-C again, for the handler hangs: it leaves the stop by an exception, and
+    # Python's own exit would wait for the handler's thread for good.
+    entered = tmp_path / "entered"
+    c = Child(
+        str(tmp_path / "twice.sock"), runs, str(entered), "5", module="child_stuck"
+    )
+    try:
+        with grpc.insecure_channel(c.address) as channel:
+            asked = health_pb2.HealthCheckRequest(service="angzarr-readiness")
+            ready = health_pb2_grpc.HealthStub(channel).Watch(asked, timeout=60)
+            assert next(ready).status == health_pb2.HealthCheckResponse.SERVING
+            parts = fx.delivery("counter", 1)
+            call = fx.rpc(channel, parts)(iter(parts), timeout=60)
+            deadline = time.monotonic() + STARTUP_TIMEOUT
+            while not entered.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert entered.exists()
+            c.proc.send_signal(signal.SIGINT)
+            # The stop has begun, and waits for the handler.
+            assert next(ready).status == health_pb2.HealthCheckResponse.NOT_SERVING
+            code, _out, err = c.finish("sigint")
+            call.cancel()
+    finally:
+        c.kill()
+    assert "KeyboardInterrupt" in err
+    assert code == 0
+
+
+@pytest.mark.parametrize("runs", ["child", "run"])
+def test_a_signal_to_a_fork_ends_the_fork_and_not_the_host(tmp_path, runs):
+    # A handler may fork a worker, and end it by a signal. With the host's signal
+    # handling the worker would ignore it, and the host would stop.
     argv = (runs, str(tmp_path / "entered"), "5", "fork")
     c = Child(str(tmp_path / "fork.sock"), *argv, module="child_stuck")
     try:

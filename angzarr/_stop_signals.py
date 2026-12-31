@@ -36,10 +36,12 @@ class StopSignals:
         self._tells.close()
 
     def _forget(self) -> None:
-        """In a fork: it has the socket too, and what it is told is not for the
-        process that hears. Python 3.11 needs it, asyncio does it from 3.12."""
+        """In a fork: a signal does to it what it did before this was entered, and
+        is not told to the process that hears, whose socket it has too. (From
+        Python 3.12 asyncio sees to the socket.)"""
         if self._tells.fileno() >= 0:
             signal.set_wakeup_fd(-1)
+            self.restore()
 
     def restore(self) -> None:
         """Give each signal the handler back that it had."""

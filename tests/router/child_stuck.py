@@ -11,7 +11,8 @@ reads, are filled: whoever writes there next is held. ``full``: by the handler,
 before it waits; ``crash``: by the handler, which then crashes; ``early``: before
 the host starts. With ``main`` the main thread is held as the host says that it
 started, where Python runs no signal handler. With ``fork`` the handler forks,
-does not wait, and fails if the fork's signals are told to this process.
+does not wait, and fails unless SIGTERM ends the fork and is not told to this
+process.
 """
 
 from __future__ import annotations
@@ -65,10 +66,12 @@ class HoldsTheThread(logging.Handler):
 def fork() -> None:
     forked = os.fork()
     if not forked:
-        os._exit(signal.set_wakeup_fd(-1) != -1)
+        if signal.set_wakeup_fd(-1) == -1:
+            os.kill(os.getpid(), signal.SIGTERM)
+        os._exit(1)
     _pid, status = os.waitpid(forked, 0)
-    if status:
-        raise RuntimeError("a signal to the fork stops this process")
+    if os.waitstatus_to_exitcode(status) != -signal.SIGTERM:
+        raise RuntimeError("a signal to the fork stops this process, or nobody")
 
 
 def stuck(entered: Path, held: str) -> ProjectorDispatch:
@@ -91,6 +94,8 @@ def stuck(entered: Path, held: str) -> ProjectorDispatch:
 def main() -> None:
     how, entered, grace, *given = sys.argv[1:]
     held = "".join(given)
+    # A process that a shell starts in the background ignores it.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     # As an application that batches its log: nothing is written before the
     # buffer is flushed.
     target = logging.StreamHandler()
