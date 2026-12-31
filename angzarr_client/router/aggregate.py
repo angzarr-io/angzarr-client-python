@@ -64,6 +64,7 @@ from .errors import (
     pack,
     unknown_type,
 )
+from .plain import answer_of, plain_function
 from .root import check_stream
 
 # A continuation step: run on the state with every earlier event of the
@@ -123,7 +124,7 @@ def _packed(step: Step) -> Step:
     that a generator runs, and what is no message fails, as business code."""
 
     def run(state, ctx) -> Emit:
-        emit = _emit(step(state, ctx))
+        emit = _emit(answer_of(step, state, ctx))
         return Emit([as_any(event) for event in emit.events], emit.then)
 
     return run
@@ -151,17 +152,23 @@ class Rebuilder:
     factory: Callable[[], object] = lambda: None
     appliers: dict[str, Applier] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        plain_function(self.factory)
+
     def apply(
         self, full_name: str, thunk: Callable[[object, any_pb2.Any], None]
     ) -> Rebuilder:
         """Register an applier ``(state, event)`` for one event type."""
-        self.appliers[full_name] = lambda state, event, _ctx: thunk(state, event)
+        plain_function(thunk)
+        self.appliers[full_name] = lambda state, event, _ctx: answer_of(
+            thunk, state, event
+        )
         return self
 
     def apply_with_context(self, full_name: str, thunk: Applier) -> Rebuilder:
         """Register an applier ``(state, event, PageContext)`` for one event
         type: it also reads the event's book cover, sequence and meta."""
-        self.appliers[full_name] = thunk
+        self.appliers[full_name] = plain_function(thunk)
         return self
 
     def rebuild(self, history: History):
@@ -207,7 +214,7 @@ class AggregateDispatch:
         """Register the handler of one command type: it answers an
         :class:`Emit` or raises the command's typed
         :class:`~.errors.Refused`."""
-        self.commands[full_name] = thunk
+        self.commands[full_name] = plain_function(thunk)
         return self
 
     def on_fact(self, full_name: str, thunk: FactThunk) -> AggregateDispatch:
@@ -215,7 +222,7 @@ class AggregateDispatch:
         (typically as its first event, possibly with events that flag it).
         A fact is never refused: a refusal raised by its handling is a bug
         whose cause is the refusal's key."""
-        self.facts[full_name] = thunk
+        self.facts[full_name] = plain_function(thunk)
         return self
 
     def with_program_version(self, version: str) -> AggregateDispatch:
@@ -302,7 +309,7 @@ class AggregateDispatch:
         meta = ctx.event_meta(self.program_version)
         page = PageContext(ctx.cover)
         answered: list[any_pb2.Any] = []
-        step: Step = lambda state, ctx: thunk(payload, state, ctx)
+        step: Step = lambda state, ctx: answer_of(thunk, payload, state, ctx)
         while True:
             answer = call_input(ctx.arm, page, _packed(step), state, ctx)
             if isinstance(answer, Refused):

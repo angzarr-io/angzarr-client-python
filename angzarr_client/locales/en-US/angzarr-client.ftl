@@ -50,3 +50,4 @@ CHILD_SOCKET_NOT_UTF8 = the child's socket path is not UTF-8 (bytes { $input })
 ANSWER_UNWRITTEN = no answer is written for { $event_type }
 UNKNOWN_EDITION = there is no edition "{ $edition }"
 CALL_NOT_WHOLE = the call's parts are missing or out of place
+FUNCTION_ASYNC = { $function } is async: nothing runs the coroutine it answers

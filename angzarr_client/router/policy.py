@@ -46,6 +46,7 @@ from .context import (
     written,
 )
 from .errors import NO_REFUSAL_HANDLER, CodedError
+from .plain import answer_of, plain_function
 
 # Business code's shapes:
 #   event:    (event Any, PageContext of it) -> iterable of Output
@@ -171,6 +172,7 @@ class PolicyDispatch:
         that ``aggregate`` records, which makes ``aggregate`` one of its
         sources. It reads its trigger's whole context, as delivered (decision
         14.61), and answers its outputs."""
+        plain_function(thunk)
         if aggregate not in self.input_aggregates:
             self.input_aggregates.append(aggregate)
         self.events[full_name] = thunk
@@ -188,7 +190,7 @@ class PolicyDispatch:
         RefusalContext)`` (decision 14.89), replacing any earlier one: every
         refusal of a command it sent reaches it, and it answers one fact
         for the aggregate whose event led to the command, or None."""
-        self.refused = thunk
+        self.refused = plain_function(thunk)
         return self
 
     def with_program_version(self, version: str) -> PolicyDispatch:
@@ -217,7 +219,7 @@ class PolicyDispatch:
         readable(page.serialization, event.type_url)
 
         def reaction() -> list[cpb.Output]:
-            return caused_by(thunk(event, ctx), ctx.sequence)
+            return caused_by(answer_of(thunk, event, ctx), ctx.sequence)
 
         response.outputs.extend(call(ctx, written(event, reaction)))
         return response
@@ -241,7 +243,7 @@ class PolicyDispatch:
             readable(page.serialization, page.event.type_url)
 
         def compensation():
-            answer = self.refused(payload, refusal, context)
+            answer = answer_of(self.refused, payload, refusal, context)
             return None if answer is None else as_any(answer)
 
         fact = call(context.trigger, compensation)

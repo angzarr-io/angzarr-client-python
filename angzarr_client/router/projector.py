@@ -42,6 +42,7 @@ from .context import (
     written,
 )
 from .errors import ANSWER_UNWRITTEN, FOLD_FAILED, RETRYABLE, CodedError, of_kind
+from .plain import answer_of, plain_function
 
 _log = logging.getLogger(__name__)
 
@@ -68,6 +69,9 @@ class ProjectorDispatch:
 
     kind = types_pb2.COMPONENT_KIND_PROJECTOR
 
+    def __post_init__(self) -> None:
+        plain_function(self.factory)
+
     def for_aggregates(self, *aggregates: str) -> ProjectorDispatch:
         """Fold only books whose cover names one of ``aggregates``."""
         self.aggregates = list(aggregates)
@@ -77,13 +81,13 @@ class ProjectorDispatch:
         """Register the fold ``(projection, event, PageContext)`` of one
         event type: it reads the event's whole context, as delivered
         (decision 14.61)."""
-        self.events[full_name] = thunk
+        self.events[full_name] = plain_function(thunk)
         return self
 
     def finish(self, thunk: FinishThunk) -> ProjectorDispatch:
         """Register the finisher, which answers what the projector publishes
         of the event it folded. Without one it publishes nothing."""
-        self.finisher = thunk
+        self.finisher = plain_function(thunk)
         return self
 
     def with_program_version(self, version: str) -> ProjectorDispatch:
@@ -97,7 +101,7 @@ class ProjectorDispatch:
         finisher publishes, none without one. The answer names the event by
         its sequence."""
         known_edition(call_.cover)
-        projection = self.factory()
+        projection = answer_of(self.factory)
         ctx = PageContext.of(call_.cover, call_.event)
         if not self.aggregates or call_.cover.aggregate in self.aggregates:
             self._fold(projection, call_.event, ctx)
@@ -108,7 +112,7 @@ class ProjectorDispatch:
         return response
 
     def _finished(self, projection, book) -> list:
-        answer = self.finisher(projection, book)
+        answer = answer_of(self.finisher, projection, book)
         if answer is None:
             return []
         if isinstance(answer, Message):
@@ -130,7 +134,7 @@ class ProjectorDispatch:
         readable(page.serialization, event.type_url)
         try:
             with handling(ctx):
-                written(event, thunk)(projection, event, ctx)
+                written(event, answer_of)(thunk, projection, event, ctx)
         except CodedError as failed:
             if failed.code == ANSWER_UNWRITTEN or failed.grpc in RETRYABLE:
                 # Not written, or a failure that says it may pass: as it is,

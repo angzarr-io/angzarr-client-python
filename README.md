@@ -114,7 +114,8 @@ Everything the CLI generates can be replaced by hand. The dispatch table
 is `angzarr_client.router`'s `AggregateDispatch`, `PolicyDispatch` or
 `ProjectorDispatch`, filled in with its handlers.
 Handlers are ordinary synchronous functions, run on the host's worker
-pool. `describe` builds the descriptor from the table:
+pool. An `async def` one, which nothing would await, is refused where it is
+registered (`FUNCTION_ASYNC`, naming it). `describe` builds the descriptor from the table:
 
 ```python
 from angzarr_client import ComponentHost, describe

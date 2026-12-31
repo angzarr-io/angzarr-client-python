@@ -29,6 +29,7 @@ from ..proto.io.angzarr.component.v1 import upcaster_pb2 as cpb
 from ..proto.io.angzarr.v1 import types_pb2
 from .context import as_any, plain, readable, sequence_at, stream_event
 from .errors import escaped, type_name
+from .plain import answer_of, plain_function
 
 # One rule: an old payload to a newer shape (another type, or the same type
 # re-encoded), an Any or a message.
@@ -45,7 +46,7 @@ class _Rule:
     def run(self, payload: any_pb2.Any) -> any_pb2.Any:
         """The rule run on ``payload``. What escapes it is answered coded."""
         try:
-            return as_any(self.thunk(payload))
+            return as_any(answer_of(self.thunk, payload))
         except Exception as exc:  # noqa: BLE001 - a rule's failure is its bug, coded
             raise escaped(exc) from None
 
@@ -75,7 +76,7 @@ class UpcasterDispatch:
         """Register the rule for payloads of the fully-qualified type
         ``full_name``, answering a payload of ``to_type`` (fully qualified):
         what its description declares it produces."""
-        self._rules[full_name] = _Rule(to_type, thunk)
+        self._rules[full_name] = _Rule(to_type, plain_function(thunk))
         return self
 
     def descriptor(
