@@ -4,10 +4,11 @@
 A reactor is the event handler that acts outside. Before each act, on an event
 or on the refusal of a command it sent, its coordinator asks for a verdict, which
 is handed what the act would be: :class:`Deliver` to act, or :class:`Skip` where
-the act was done before, with what it owed. An act without a verdict is refused
-where it is given (``VERDICT_MISSING``), but for two: a reactor declared
-idempotent has none, and one for the delete or the end of a stream may be left
-out. Both act each time.
+the act was done before, with what it owed. A table with an act that has no
+verdict is refused where it is used (``VERDICT_MISSING``), but for two: a reactor
+declared idempotent has none, and one for the delete or the end of a stream may
+be left out. Both act each time. So is one with a verdict that nobody asks
+(``VERDICT_NEVER_ASKED``).
 
 What an act answers is what a policy's reaction does (:mod:`.policy`): commands,
 facts and alarms, each naming the event as its cause; on a refusal one fact, or
@@ -30,7 +31,6 @@ from .context import (
     ENDED,
     TOMBSTONE,
     PageContext,
-    as_any,
     call,
     known_edition,
     page_event,
@@ -39,7 +39,12 @@ from .context import (
     unwritten,
     written,
 )
-from .errors import REACTOR_VERDICT_INVALID, VERDICT_MISSING, CodedError
+from .errors import (
+    REACTOR_VERDICT_INVALID,
+    VERDICT_MISSING,
+    VERDICT_NEVER_ASKED,
+    CodedError,
+)
 from .event_context import NO_UUID, PolicyContext, uuid_of
 from .plain import (
     acted_of,
@@ -48,7 +53,14 @@ from .plain import (
     no_list_function,
     refusal,
 )
-from .policy import caused_by, fact, no_refusal_handler, refused_event, refused_parts
+from .policy import (
+    caused_by,
+    compensation_of,
+    fact,
+    no_refusal_handler,
+    refused_event,
+    refused_parts,
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -85,6 +97,9 @@ class Skip:
 #   its verdict:        (command Any, refusal Any, ReactorContext) -> Deliver | Skip
 Act = Callable[..., object]
 Verdict = Callable[..., Deliver | Skip]
+
+# The refusal of a command, among the names of events.
+_REFUSAL = ""
 
 _DELIVER = cpb.VerdictResponse(verdict=cpb.REACTOR_VERDICT_DELIVER)
 
@@ -165,8 +180,10 @@ class ReactorDispatch:
         """Register what it does on an event type that ``aggregate`` records, and
         the ``verdict`` asked before it, both ``(event, ReactorContext)``."""
         acting_function(act)
-        if self._judged(act, verdict, full_name):
-            self.verdicts[full_name] = verdict
+        if verdict is None:
+            self.verdicts.pop(full_name, None)
+        else:
+            self.verdicts[full_name] = no_list_function(verdict, acting_function)
         if aggregate not in self.input_aggregates:
             self.input_aggregates.append(aggregate)
         self.events[full_name] = act
@@ -178,21 +195,28 @@ class ReactorDispatch:
         ReactorContext)``. The first answers one fact for the stream whose event
         led to the command, or None."""
         no_list_function(act, acting_function)
-        self.refused_verdict = verdict if self._judged(act, verdict) else None
+        if verdict is not None:
+            no_list_function(verdict, acting_function)
+        self.refused_verdict = verdict
         self.refused = act
         return self
 
-    def _judged(self, act: Act, verdict: Verdict | None, full_name: str = "") -> bool:
-        """Whether ``verdict`` is asked before ``act``; ``VERDICT_MISSING`` when
-        one is to be and there is none."""
-        if self.idempotent:
-            return False
-        if verdict is not None:
-            no_list_function(verdict, acting_function)
-            return True
-        if full_name in (TOMBSTONE, ENDED):
-            return False
-        raise refusal(VERDICT_MISSING, act)
+    def check(self) -> None:
+        """Refuse the table, however it was filled, unless one verdict goes before
+        each act that is to have one, and no other is there: asked by the router
+        that is given it, and before each answer."""
+        acts: dict[str, Act] = {**self.events}
+        verdicts: dict[str, Verdict] = {**self.verdicts}
+        if self.refused is not None:
+            acts[_REFUSAL] = self.refused
+        if self.refused_verdict is not None:
+            verdicts[_REFUSAL] = self.refused_verdict
+        for name, verdict in verdicts.items():
+            if self.idempotent or name not in acts:
+                raise refusal(VERDICT_NEVER_ASKED, verdict)
+        for name, act in acts.items():
+            if not (self.idempotent or name in verdicts or name in (TOMBSTONE, ENDED)):
+                raise refusal(VERDICT_MISSING, act)
 
     def sending(self, *full_names: str) -> ReactorDispatch:
         """Declare commands and facts it sends, as
@@ -209,6 +233,7 @@ class ReactorDispatch:
         """``ReactorService.Verdict``: whether to act on the one event, or the
         one refusal, of ``request``. An event it does not name is skipped; an
         end of a stream with no verdict is delivered, for its act to answer."""
+        self.check()
         about = request.WhichOneof("cause")
         if about == "trigger":
             return self._event_verdict(_of_event(request.trigger))
@@ -243,7 +268,8 @@ class ReactorDispatch:
         def judge() -> cpb.VerdictResponse:
             answer = no_list_acted_of(self.refused_verdict, *cause.args, cause.ctx)
             owed = answer.owed if isinstance(answer, Skip) else None
-            return self._answered(answer, () if owed is None else [fact(None, owed)])
+            sent = compensation_of(self.refused_verdict, owed)
+            return self._answered(answer, () if sent is None else [fact(None, sent)])
 
         return call(cause.page, judge)
 
@@ -265,6 +291,7 @@ class ReactorDispatch:
     def react(self, trigger: cpb.ReactorTrigger) -> cpb.ReactorResponse:
         """``ReactorService.React``: the act on the one event of ``trigger``, and
         what it answers, in order; nothing for an event it does not name."""
+        self.check()
         cause = _of_event(trigger)
         event = cause.ctx.event
         act = self.events.get(_name(cause))
@@ -285,13 +312,14 @@ class ReactorDispatch:
         """``ReactorService.HandleRefusal``: the act on the one refusal of
         ``request``, and the one fact it answers, or none. A reactor with no
         function for it answers ``ANGZARR_REASON_NO_REFUSAL_HANDLER``."""
+        self.check()
         cause = _of_refusal(request)
         if self.refused is None:
             raise no_refusal_handler(cause.args[0])
 
         def compensation():
             answer = no_list_acted_of(self.refused, *cause.args, cause.ctx)
-            return None if answer is None else as_any(answer)
+            return compensation_of(self.refused, answer)
 
         return policy_pb2.HandleRefusalResponse(
             compensation=call(cause.page, compensation)

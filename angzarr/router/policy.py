@@ -31,6 +31,7 @@ from dataclasses import KW_ONLY, dataclass, field
 from uuid import UUID
 
 from google.protobuf import any_pb2
+from google.protobuf.message import Message
 
 from ..proto.io.angzarr.component.v1 import policy_pb2 as cpb
 from ..proto.io.angzarr.v1 import reason_args, types_pb2
@@ -47,9 +48,10 @@ from .context import (
     unwritten,
     written,
 )
-from .errors import NO_REFUSAL_HANDLER, CodedError
+from .errors import COMPENSATION_NO_FACT, NO_REFUSAL_HANDLER, CodedError
 from .event_context import PolicyContext, StreamRoot
 from .plain import answer_of, plain_function
+from .plain import refusal as refusal_of
 
 # Business code's shapes:
 #   event:    (event Any, PolicyContext) -> iterable of Output, Alarm and
@@ -170,6 +172,20 @@ def no_refusal_handler(payload: any_pb2.Any) -> CodedError:
     )
 
 
+def compensation_of(function: Callable, answer) -> any_pb2.Any | None:
+    """What ``function`` answers to a refusal, packed: one fact's message, or
+    none. It goes to the stream that led to the refused command, so what
+    :func:`command`, :func:`fact` and an alarm make, which name a stream, is
+    none: ``COMPENSATION_NO_FACT``, as for anything else."""
+    if answer is None:
+        return None
+    if isinstance(answer, Message):
+        packed = as_any(answer)
+        if type_name(packed.type_url) != cpb.Output.DESCRIPTOR.full_name:
+            return packed
+    raise refusal_of(COMPENSATION_NO_FACT, function)
+
+
 @dataclass
 class PolicyDispatch:
     """One policy's dispatch table: its name, its sources (the aggregates of
@@ -266,7 +282,7 @@ class PolicyDispatch:
 
         def compensation():
             answer = answer_of(self.refused, payload, refusal, context)
-            return None if answer is None else as_any(answer)
+            return compensation_of(self.refused, answer)
 
         fact = call(place, compensation)
         return cpb.HandleRefusalResponse(compensation=fact)

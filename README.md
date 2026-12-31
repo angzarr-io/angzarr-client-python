@@ -117,7 +117,8 @@ is `angzarr.router`'s `AggregateDispatch`, `PolicyDispatch`,
 Times are `datetime` in UTC and `timedelta`, with microseconds: a context's
 `recorded_at` is one, and `to_timestamp`, `from_timestamp`, `to_duration` and
 `from_duration` (`angzarr.router`) take them to and from a message. A `datetime`
-without its zone is refused (`TIME_WITHOUT_ZONE`), by the clients too.
+without its zone is refused (`TIME_WITHOUT_ZONE`), and so is a time outside the
+years 1 to 9999 in UTC (`TIME_OUT_OF_RANGE`), by the clients too.
 Handlers are ordinary synchronous functions, each run on a thread of the host's
 worker pool, so several run side by side. A projector's fold and finisher and a
 reactor's functions may be `async def`: all of those share one event loop, where
@@ -174,9 +175,9 @@ reserve = (
 A reactor acts outside, and reports what it found with the outputs of a policy.
 Before each act its verdict is asked, with the same arguments: `Deliver()` to
 act, or `Skip(outputs)` where the act was done already, with what it would have
-answered. An act registered without one is refused (`VERDICT_MISSING`), but for
+answered. A table with an act that has none is refused (`VERDICT_MISSING`), but for
 the delete and the end of a stream, and in a reactor declared
-`ReactorDispatch(name, idempotent=True)`, which has none:
+`ReactorDispatch(name, idempotent=True)`, which has none (one given is refused, `VERDICT_NEVER_ASKED`):
 
 ```python
 from angzarr.router import Deliver, ReactorDispatch, Skip
@@ -191,7 +192,9 @@ scorebook = ReactorDispatch("scorebook").on_event("game", "my.v1.GameWon", won, 
 ```
 
 `on_refused(act, verdict)` takes both for the refusal of a command it sent, each
-`(command, refusal, ctx)`; the act, and a `Skip`, answer one fact or none.
+`(command, refusal, ctx)`; the act, and a `Skip`, answer one fact's message or
+none. It goes to the stream that led to the command, so `fact(root, message)`,
+which names one, is refused (`COMPENSATION_NO_FACT`), as in a policy.
 
 A policy sets an alarm for a stream with `alarm(ctx.source_root, "turn", at)` and
 cancels it with `cancel_alarm(ctx.source_root, "turn")`, among its outputs; it

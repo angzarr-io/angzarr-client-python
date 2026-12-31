@@ -86,7 +86,12 @@ class Router:
     register_aggregate = _register
     register_policy = _register
     register_projector = _register
-    register_reactor = _register
+
+    def register_reactor(self, dispatch) -> None:
+        """Host a reactor's table, one whose acts and verdicts fit
+        (:meth:`~.reactor.ReactorDispatch.check`)."""
+        dispatch.check()
+        self._register(dispatch)
 
     def _hosted(self, kind: int):
         component = self._component

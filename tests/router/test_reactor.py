@@ -23,6 +23,7 @@ from angzarr.router import (
     CodedError,
     Deliver,
     GrpcCode,
+    PolicyDispatch,
     ReactorContext,
     ReactorDispatch,
     RetryableBug,
@@ -255,21 +256,61 @@ def act(*_args):
     """What acts."""
 
 
+def judge(*_args):
+    """What judges."""
+    return Skip()
+
+
+def _by_hand(**table) -> ReactorDispatch:
+    return ReactorDispatch("r", **table)
+
+
+# Each table whose verdicts are not one for each act that is to have one, and
+# the function that is told of: an act with none, or a verdict nobody asks.
+UNJUDGED = {
+    "event": lambda: _by_hand().on_event("counter", INCREASED, act),
+    "refusal": lambda: _by_hand().on_refused(act),
+    "event, by hand": lambda: _by_hand(events={INCREASED: act}),
+    "refusal, by hand": lambda: _by_hand(refused=act),
+}
+NEVER_ASKED = {
+    "event": lambda: _by_hand(idempotent=True).on_event(
+        "counter", INCREASED, act, judge
+    ),
+    "refusal": lambda: _by_hand(idempotent=True).on_refused(act, judge),
+    "event, by hand": lambda: _by_hand(verdicts={INCREASED: judge}),
+    "refusal, by hand": lambda: _by_hand(refused_verdict=judge),
+}
+
+
 @pytest.mark.parametrize(
-    "register",
-    [
-        lambda table: table.on_event("counter", INCREASED, act),
-        lambda table: table.on_refused(act),
-    ],
-    ids=["event", "refusal"],
+    ("table", "code", "function"),
+    [(table, "VERDICT_MISSING", "act") for table in UNJUDGED.values()]
+    + [(table, "VERDICT_NEVER_ASKED", "judge") for table in NEVER_ASKED.values()],
+    ids=[*UNJUDGED, *(f"{name}, never asked" for name in NEVER_ASKED)],
 )
-def test_an_act_without_a_verdict_is_refused_where_it_is_given(register):
-    # Found at the first event instead, it would act again after every crash.
-    err = _failure(register, ReactorDispatch("r"))
-    assert (err.code, err.extras) == (
-        "VERDICT_MISSING",
-        {"function": f"{__name__}.act"},
-    )
+def test_a_table_whose_verdicts_do_not_fit_its_acts_is_refused(table, code, function):
+    # However it was filled. Used, it would act again after every crash, though
+    # its author wrote what prevents that, or forgot to.
+    for use in (
+        lambda: ComponentHost(Router()).add_reactor(table(), None),
+        lambda: table().react(_trigger()),
+        lambda: table().verdict(_asked(_trigger())),
+        lambda: table().verdict(_asked(_refusal())),
+        lambda: table().handle_refusal(_refusal()),
+    ):
+        err = _failure(use)
+        assert (err.code, err.grpc) == (code, GrpcCode.INTERNAL)
+        assert err.extras == {"function": f"{__name__}.{function}"}
+
+
+def test_what_is_registered_again_replaces_the_verdict_too():
+    # The old one, asked before the new act, would say of another act that it
+    # was done.
+    table = _reactor().on_event("counter", ENDED, act, judge)
+    table.on_event("counter", ENDED, act)
+    asked = table.verdict(_asked(_trigger(_ended())))
+    assert asked.verdict == reactor_pb2.REACTOR_VERDICT_DELIVER
 
 
 def test_a_reactor_declared_idempotent_has_no_verdict():
@@ -340,6 +381,38 @@ def test_a_skipped_refusal_sends_the_one_fact_it_owed(owed, count):
     # Where it goes is the coordinator's: the stream that led to the command.
     expected = [fact(None, BOOKED)] * count
     assert list(answer.outputs) == expected
+
+
+NO_FACT = {
+    "a fact for a stream": fact(SOURCE, BOOKED),
+    "a fact for no stream": fact(None, BOOKED),
+    "a command": RESERVE,
+    "an output packed": pack(fact(SOURCE, BOOKED)),
+    "an alarm": alarm(SOURCE, "turn", datetime(2027, 1, 1, tzinfo=UTC)),
+    "a list": [BOOKED],
+}
+
+
+@pytest.mark.parametrize("answer", NO_FACT.values(), ids=NO_FACT)
+def test_an_answer_to_a_refusal_that_is_no_fact_is_refused(answer):
+    # It goes to the stream that led to the command and to no other: one that
+    # names a stream is no answer, and packed as it is, it would be recorded as a
+    # fact of a type that nobody knows.
+    def answers(*_args):
+        return answer
+
+    def skips(*_args):
+        return Skip(answer)
+
+    policy = PolicyDispatch("p").on_refused(answers)
+    for use, function in (
+        (lambda: _told(answers).handle_refusal(_refusal()), answers),
+        (lambda: _told(act, skips).verdict(_asked(_refusal())), skips),
+        (lambda: policy.handle_refusal(_refusal().refusal), answers),
+    ):
+        err = _failure(use)
+        assert (err.code, err.grpc) == ("COMPENSATION_NO_FACT", GrpcCode.INTERNAL)
+        assert err.extras["function"].endswith(function.__qualname__)
 
 
 def test_a_refusal_that_it_has_no_function_for_is_its_defect():
