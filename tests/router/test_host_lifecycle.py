@@ -348,6 +348,55 @@ def test_a_dispatch_failure_is_logged_through_the_hosts_logger(hosts):
     assert logger.records == [("error", "dispatch_failed", {"error": "boom"})]
 
 
+@pytest.mark.parametrize(
+    ("text", "arrives"),
+    [
+        ("a" * 9000, "a[...]"),
+        ("a" * 1_000_000, "a[...]"),
+        ("\u20ac" * 9000, "\u20ac[...]"),
+        ("a\udcff", "a\ufffd"),
+    ],
+    ids=["9000", "1000000", "euro", "surrogate"],
+)
+def test_an_error_whose_text_cannot_travel_arrives_under_its_status_and_key(
+    hosts, text, arrives
+):
+    # Sent as it is, gRPC answers RESOURCE_EXHAUSTED or UNKNOWN in its place:
+    # another class to the caller, and no key. The whole text is in the log.
+    failed = CodedError("LEDGER_FAILED", GrpcCode.FAILED_PRECONDITION, {"text": text})
+
+    def answer(kind, *args):
+        raise failed
+
+    logger = _RecordingLogger()
+    host, _router = _aggregate_host(answer, logger=logger)
+    channel = hosts(host)
+    with pytest.raises(grpc.RpcError) as err:
+        fx.send(channel, _command())
+    assert err.value.code() == grpc.StatusCode.FAILED_PRECONDITION
+    info = _error_info(err.value)
+    assert info.reason == "LEDGER_FAILED"
+    assert info.metadata["text"].endswith(arrives)
+    ((level, event, logged),) = logger.records
+    assert (level, event) == ("error", "error_shortened")
+    whole = str(failed).encode(errors="backslashreplace").decode()
+    assert logged == {"error": whole}
+
+
+def test_a_crash_whose_text_is_no_utf8_is_logged_and_answered(hosts):
+    # A stream that takes UTF-8 alone would fail on it, and the call with it.
+    def answer(kind, *args):
+        raise RuntimeError("a\udcff")
+
+    logger = _RecordingLogger()
+    host, _router = _aggregate_host(answer, logger=logger)
+    channel = hosts(host)
+    with pytest.raises(grpc.RpcError) as err:
+        fx.send(channel, _command())
+    assert err.value.code() == grpc.StatusCode.UNAVAILABLE
+    assert logger.records == [("error", "dispatch_failed", {"error": "a\\udcff"})]
+
+
 def _cancelled_coroutine():
     """What an ``async`` handler run to its end from a thread raises when its
     own work was cancelled."""

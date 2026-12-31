@@ -41,7 +41,9 @@ gRPC status, a key and an argument map, never text (decision 14.37): the
 status message is the error's code, and the ``grpc-status-details-bin``
 trailer carries a ``google.rpc.Status`` whose ``ErrorInfo`` has the code as
 its reason and the args as its metadata, and beside it the typed error itself
-(``DiagnosticList``). Any other exception is a crash, ``sys.exit()``, an
+(``DiagnosticList``). Its status, its key and every arg's name always arrive: an
+arg too long for the headers it travels in is cut, the longest first, and the
+whole text is in the host's log. Any other exception is a crash, ``sys.exit()``, an
 interrupt and a cancellation in a handler among them, UNAVAILABLE
 ``ANGZARR_REASON_UNHANDLED_HANDLER_ERROR`` with cause
 ``ANGZARR_REASON_HANDLER_PANICKED``; its text goes to the host's log only.
@@ -160,6 +162,11 @@ def grpc_status_code(code: int) -> grpc.StatusCode:
     return _STATUS_BY_CODE.get(int(code), grpc.StatusCode.INTERNAL)
 
 
+def _printable(text: str) -> str:
+    """``text`` as any stream takes it: what is no valid UTF-8 escaped."""
+    return text.encode(errors="backslashreplace").decode()
+
+
 @dataclass
 class _Service:
     name: str
@@ -203,7 +210,7 @@ class _Dispatcher:
         """What a crash is answered as; what escaped stays in the host's log."""
         from .router.errors import panicked
 
-        self._log.error("dispatch_failed", error=error)
+        self._log.error("dispatch_failed", error=_printable(error))
         return panicked()
 
     async def gathered(self, context, requests, dispatch: Callable):
@@ -221,14 +228,19 @@ class _Dispatcher:
                 yield response
 
     async def _abort(self, context, exc: Exception) -> None:
-        """End the call with ``exc``. One that is not coded is a crash of the
-        transport edge's own, answered as any crash."""
+        """End the call with ``exc``, made to fit what a status travels in; what
+        is not said there is in the host's log. One that is not coded is a
+        crash of the transport edge's own, answered as any crash."""
+        from ._status_fit import fitted
         from .router import CodedError
 
         failure = exc if isinstance(exc, CodedError) else self._crashed(str(exc))
-        details = failure.status().SerializeToString()
+        status, whole = fitted(failure)
+        if not whole:
+            self._log.error("error_shortened", error=_printable(str(failure)))
+        details = status.SerializeToString()
         context.set_trailing_metadata(((_STATUS_DETAILS_KEY, details),))
-        await context.abort(grpc_status_code(failure.grpc), failure.code)
+        await context.abort(grpc_status_code(failure.grpc), status.message)
 
 
 def _each_event(dispatch: Callable) -> Callable:
