@@ -126,7 +126,7 @@ def test_an_aggregate_with_no_state_answers_none():
     snapshot = fx.order_snapshot(["fig"], "")
     parts = fx.order_command("Acknowledge", "", [("ItemAdded", "pear")], snapshot)
     # The page follows the snapshot, which stands at sequence 0.
-    parts[1].event.sequence.sequence = 1
+    parts[1].history.pages[0].sequence.sequence = 1
     answer = fx.dispatch(bare, parts)
     assert states == [None]
     assert not answer.accepted.HasField("state")

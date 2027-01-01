@@ -51,7 +51,17 @@ def of_event(sequence: int, event: any_pb2.Any) -> cpb.UpcastRequest:
     page = types_pb2.EventPage(
         event=event, sequence=types_pb2.Sequence(sequence=sequence)
     )
-    return cpb.UpcastRequest(event=page)
+    return of_pages(page)
+
+
+def of_pages(*pages: types_pb2.EventPage) -> cpb.UpcastRequest:
+    return cpb.UpcastRequest(events=types_pb2.EventBook(pages=pages))
+
+
+def upcast(sequence: int, payload: any_pb2.Any) -> cpb.UpcastPayload:
+    return cpb.UpcastPayload(
+        sequence=types_pb2.Sequence(sequence=sequence), payload=payload
+    )
 
 
 def lone(payload: any_pb2.Any) -> cpb.UpcastRequest:
@@ -98,8 +108,19 @@ def test_an_event_is_answered_keyed_by_its_sequence(sequence):
     # Decision 14.96: the coordinator matches answers to events by key.
     request = of_event(sequence, typed("orders.v1.ItemAdded", 1))
     assert order_upcaster().answer(request) == cpb.UpcastResponse(
-        sequence=types_pb2.Sequence(sequence=sequence),
-        payload=typed("orders.v3.ItemAdded", 1),
+        payloads=[upcast(sequence, typed("orders.v3.ItemAdded", 1))]
+    )
+
+
+def test_the_events_of_one_book_are_answered_in_one_message():
+    # One message for each event is what made a long history dear; and an answer
+    # left out fails the whole load at the coordinator.
+    pages = [
+        of_event(at, typed("orders.v1.ItemAdded", at)).events.pages[0]
+        for at in (2, 5, 6)
+    ]
+    assert order_upcaster().answer(of_pages(*pages)) == cpb.UpcastResponse(
+        payloads=[upcast(at, typed("orders.v3.ItemAdded", at)) for at in (2, 5, 6)]
     )
 
 
@@ -107,15 +128,16 @@ def test_a_lone_payload_is_answered_keyed_no_sequence():
     # Decision 14.97: a command or fact payload has no stream sequence; its
     # answer is keyed no_sequence, the one key the coordinator takes for it.
     answer = order_upcaster().answer(lone(typed("orders.v1.ItemAdded", 9)))
-    assert answer == cpb.UpcastResponse(
+    lone_answer = cpb.UpcastPayload(
         no_sequence=cpb.NoSequence(), payload=typed("orders.v3.ItemAdded", 9)
     )
+    assert answer == cpb.UpcastResponse(payloads=[lone_answer])
 
 
 def test_a_meta_event_is_never_upcast():
     page = types_pb2.EventPage(sequence=types_pb2.Sequence(sequence=2))
     page.meta_event.ended.SetInParent()
-    assert order_upcaster().answer(cpb.UpcastRequest(event=page)) is None
+    assert order_upcaster().answer(of_pages(page)) == cpb.UpcastResponse()
 
 
 @pytest.mark.parametrize(
@@ -124,7 +146,7 @@ def test_a_meta_event_is_never_upcast():
 def test_a_payload_in_a_format_it_cannot_read_is_not_upcast(build):
     # Its rule would decode nonsense, and the stream would hold it for good.
     request = build(typed("orders.v1.ItemAdded", 1))
-    held = request.event if request.HasField("event") else request
+    held = request.events.pages[0] if request.HasField("events") else request
     held.serialization.format = "json"
     err = failing(request, order_upcaster())
     assert err.code == "ANGZARR_REASON_FORMAT_UNSUPPORTED"

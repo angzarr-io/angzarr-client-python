@@ -52,13 +52,24 @@ def _failure(run, *args) -> CodedError:
 # --- the parts of a call ------------------------------------------------------------
 
 
-def _part(sequence: int) -> handler_pb2.HandleRequest:
-    page = fx.event_page(sequence, pack(counter_pb2.Increased()))
-    return handler_pb2.HandleRequest(event=page)
+def _book(*sequences: int) -> types_pb2.EventBook:
+    event = pack(counter_pb2.Increased())
+    pages = [fx.event_page(sequence, event) for sequence in sequences]
+    return fx.event_book(COMMAND.command.command.cover, pages)
 
 
-def _window(sequence: int) -> handler_pb2.HandleRequest:
-    return handler_pb2.HandleRequest(window=_part(sequence).event)
+def _part(*sequences: int) -> handler_pb2.HandleRequest:
+    return handler_pb2.HandleRequest(history=_book(*sequences))
+
+
+def _window(*sequences: int) -> handler_pb2.HandleRequest:
+    return handler_pb2.HandleRequest(window=_book(*sequences))
+
+
+def _of_another_stream(part: handler_pb2.HandleRequest) -> handler_pb2.HandleRequest:
+    book = part.history if part.HasField("history") else part.window
+    book.cover.root.value = bytes(16)
+    return part
 
 
 def _snapshot(sequence: int) -> handler_pb2.HandleRequest:
@@ -80,10 +91,13 @@ def _snapshot(sequence: int) -> handler_pb2.HandleRequest:
         [_part(0), _snapshot(1), COMMAND],
         [_part(1), _part(1), COMMAND],
         [_part(2), _part(1), COMMAND],
+        [_part(2, 1), COMMAND],
         [_snapshot(3), _part(3), COMMAND],
         [_window(1), _part(2), COMMAND],
         [_window(2), _window(1), COMMAND],
         [handler_pb2.HandleRequest(), COMMAND],
+        [_part(1), _of_another_stream(_part(2)), COMMAND],
+        [_of_another_stream(_window(2)), COMMAND],
     ],
     ids=[
         "nothing",
@@ -94,10 +108,13 @@ def _snapshot(sequence: int) -> handler_pb2.HandleRequest:
         "a snapshot after an event",
         "an event twice",
         "events out of order",
+        "events out of order in one book",
         "an event the snapshot covers",
         "an event after the window",
         "a window out of order",
         "a part this build does not know",
+        "events of another stream",
+        "a window of another stream",
     ],
 )
 def test_a_call_that_is_not_whole_decides_nothing(parts):
@@ -121,12 +138,35 @@ def test_an_input_part_without_its_book_is_no_whole_call(call, bare):
 
 
 def test_a_whole_call_holds_its_parts_each_in_its_place():
-    call = HandleCall.gathered([_snapshot(1), _part(2), _part(3), _window(2), COMMAND])
+    parts = [_snapshot(1), _part(2), _part(3), _window(2), COMMAND]
+    call = HandleCall.gathered(parts)
     assert call.history.snapshot.sequence == fx.seq(1)
     assert [p.sequence.sequence for p in call.history.pages] == [2, 3]
     assert [p.sequence.sequence for p in call.window] == [2]
     assert call.history.cover == COMMAND.command.command.cover
     assert call.history.head() == 4
+
+
+@pytest.mark.parametrize("size", [1, 2, 6])
+@pytest.mark.parametrize(
+    ("call", "request_", "last"),
+    [
+        (HandleCall, handler_pb2.HandleRequest, COMMAND),
+        (RecordCall, handler_pb2.RecordRequest, fx.ledger_fact("Increased", 0)[-1]),
+    ],
+    ids=["command", "fact"],
+)
+def test_a_history_is_the_same_however_it_was_cut_into_books(
+    call, request_, last, size
+):
+    # How many events go in one book is the coordinator's: what decides must see
+    # nothing of it.
+    books = [_book(*range(at, min(at + size, 6))) for at in range(0, 6, size)]
+    if call is RecordCall:
+        for book in books:
+            book.cover.CopyFrom(last.fact.fact.cover)
+    gathered = call.gathered([*(request_(history=book) for book in books), last])
+    assert [p.sequence.sequence for p in gathered.history.pages] == list(range(6))
 
 
 @pytest.mark.parametrize(
@@ -299,7 +339,7 @@ def _json_command(seen):
 
 def _json_event_of_history(seen):
     parts = fx.increase_command(1, prior=1)
-    _json(parts[0].event.serialization)
+    _json(parts[0].history.pages[0].serialization)
     fx.dispatch(fx.counter_aggregate(seen), parts)
 
 
@@ -435,7 +475,8 @@ def test_an_event_whose_handler_is_not_written_is_a_crash(kind):
 def test_an_aggregate_is_handed_no_end_and_records_one_unfolded():
     # A StreamEnded in its history is the platform's; one that it answers ends
     # its stream, and is no event of its state.
-    ended = handler_pb2.HandleRequest(event=_ended_page())
+    ended = _part()
+    ended.history.pages.append(_ended_page())
 
     def finish(_command, state, _ctx):
         return [counter_pb2.Increased(), end_stream()]

@@ -141,9 +141,18 @@ def fact_page(payload: any_pb2.Any, external_id: str) -> types_pb2.FactPage:
 # ---------------------------------------------------------------------------
 
 
-def _history_parts(request, pages, snapshot) -> list:
-    parts = [request(event=page) for page in pages]
+def _history_parts(request, cover, pages, snapshot) -> list:
+    parts = [request(history=event_book(cover, pages))] if pages else []
     return parts if snapshot is None else [request(snapshot=snapshot), *parts]
+
+
+def event_book(cover, pages) -> types_pb2.EventBook:
+    return types_pb2.EventBook(cover=cover, pages=pages)
+
+
+def _window_parts(cover, pages) -> list:
+    book = event_book(cover, pages)
+    return [handler_pb2.HandleRequest(window=book)] if pages else []
 
 
 def handle_parts(book, pages=(), snapshot=None, window=(), at=None) -> list:
@@ -155,8 +164,8 @@ def handle_parts(book, pages=(), snapshot=None, window=(), at=None) -> list:
     if at is not None:
         last.command.recorded_at.CopyFrom(at)
     return [
-        *_history_parts(handler_pb2.HandleRequest, pages, snapshot),
-        *(handler_pb2.HandleRequest(window=page) for page in window),
+        *_history_parts(handler_pb2.HandleRequest, book.cover, pages, snapshot),
+        *_window_parts(book.cover, window),
         last,
     ]
 
@@ -167,7 +176,10 @@ def record_parts(book, pages=(), snapshot=None, at=None) -> list:
     last.fact.fact.CopyFrom(book)
     if at is not None:
         last.fact.recorded_at.CopyFrom(at)
-    return [*_history_parts(handler_pb2.RecordRequest, pages, snapshot), last]
+    return [
+        *_history_parts(handler_pb2.RecordRequest, book.cover, pages, snapshot),
+        last,
+    ]
 
 
 def react_parts(cover, pages) -> list[policy_pb2.ReactRequest]:
@@ -336,14 +348,20 @@ def prior_history(n: int) -> list:
     for sequence in range(n):
         page = _increased_skeleton()
         page.sequence.CopyFrom(seq(sequence))
-        pages.append(handler_pb2.HandleRequest(event=page))
-    return pages
+        pages.append(page)
+    return _counter_history(pages)
+
+
+def _counter_history(pages) -> list:
+    """``pages`` as the history of the stream that the command skeletons name."""
+    cover = txtpb("command_increase.txtpb", _request()).command.command.cover
+    return _history_parts(handler_pb2.HandleRequest, cover, pages, None)
 
 
 def corrupt_prior_history() -> list:
     """One Increased whose bytes do not decode (a truncated varint)."""
     parts = prior_history(1)
-    parts[0].event.event.value = b"\xff\xff\xff"
+    parts[0].history.pages[0].event.value = b"\xff\xff\xff"
     return parts
 
 
@@ -357,14 +375,14 @@ def starting_state_history(count: int, sequence: int, event_at: int) -> list:
     )
     return [
         handler_pb2.HandleRequest(snapshot=snapshot),
-        handler_pb2.HandleRequest(event=page),
+        *_counter_history([page]),
     ]
 
 
 def with_type_url_prefix(parts: list, prefix: str) -> list:
     """``parts`` with every Any type URL (the command's, its history's
     events') rewritten to ``prefix`` + the fully-qualified name."""
-    payloads = [part.event.event for part in parts[:-1]]
+    payloads = [page.event for page in parts[0].history.pages]
     for payload in [input_book(parts).page.payload, *payloads]:
         payload.type_url = prefix + type_name(payload)
     return parts

@@ -141,7 +141,7 @@ def _event() -> list:
 
 def _upcast(table) -> None:
     page = fx.event_page(0, pack(counter_pb2.Increased()))
-    table.answer(upcaster_pb2.UpcastRequest(event=page))
+    table.answer(upcaster_pb2.UpcastRequest(events=types_pb2.EventBook(pages=[page])))
 
 
 def _applying(table: AggregateDispatch) -> None:

@@ -218,15 +218,18 @@ def test_projector_project_answers_what_it_publishes(started):
 def _event_streams() -> dict:
     pages = fx.event_pages(counter_pb2.Increased(), range(3))
     cover = fx.cover_of("counter", "c-1")
-    legacy = [
-        upcaster_pb2.UpcastRequest(event=_legacy_page(sequence))
-        for sequence in range(3)
-    ]
+    legacy = [_legacy_book(sequence) for sequence in range(3)]
     return {
         "policy": (_policy_host, fx.react_parts(cover, pages)),
         "projector": (_projector_host, fx.project_parts(cover, pages)),
         "upcaster": (lambda: _upcaster_host(_upcaster()), legacy),
     }
+
+
+def _sequences(answer) -> list[int]:
+    upcast = isinstance(answer, upcaster_pb2.UpcastResponse)
+    keyed = answer.payloads if upcast else [answer]
+    return [one.sequence.sequence for one in keyed]
 
 
 @pytest.mark.parametrize("kind", ["policy", "projector", "upcaster"])
@@ -245,7 +248,7 @@ def test_each_event_is_answered_before_the_next_is_sent(started, kind):
     call = fx.rpc(started(host()), parts)
     sequences = []
     for answer in call(sent_one_by_one(), timeout=20):
-        sequences.append(answer.sequence.sequence)
+        sequences.extend(_sequences(answer))
         answered.release()
     assert sequences == [0, 1, 2]
 
@@ -306,6 +309,11 @@ def _legacy_page(sequence: int) -> types_pb2.EventPage:
         event=any_pb2.Any(type_url="/" + _LEGACY, value=bytes([sequence])),
         sequence=types_pb2.Sequence(sequence=sequence),
     )
+
+
+def _legacy_book(*sequences: int) -> upcaster_pb2.UpcastRequest:
+    pages = [_legacy_page(sequence) for sequence in sequences]
+    return upcaster_pb2.UpcastRequest(events=types_pb2.EventBook(pages=pages))
 
 
 def _upcaster(rule=None) -> UpcasterDispatch:
@@ -392,9 +400,10 @@ def test_an_upcaster_answers_each_page_upcast_keyed_by_its_sequence(started):
     # The coordinator splices the answer back by key (decision 14.96): over
     # gRPC the host answers what the rules make of each page.
     channel = started(_upcaster_host(_upcaster()))
-    pages = [_legacy_page(4), _legacy_page(9)]
-    answers = fx.send(channel, [upcaster_pb2.UpcastRequest(event=p) for p in pages])
-    assert [(a.sequence.sequence, a.payload) for a in answers] == [
+    books = [_legacy_book(4, 9), _legacy_book(11)]
+    answers = fx.send(channel, books)
+    assert [_sequences(answer) for answer in answers] == [[4, 9], [11]]
+    assert [(p.sequence.sequence, p.payload) for p in answers[0].payloads] == [
         (4, any_pb2.Any(type_url="/" + _CURRENT, value=bytes([4]))),
         (9, any_pb2.Any(type_url="/" + _CURRENT, value=bytes([9]))),
     ]
@@ -403,7 +412,7 @@ def test_an_upcaster_answers_each_page_upcast_keyed_by_its_sequence(started):
 def _failed_upcast(started, error: Exception) -> grpc.RpcError:
     channel = started(_upcaster_host(_upcaster(_raising(error))))
     with pytest.raises(grpc.RpcError) as err:
-        fx.send(channel, [upcaster_pb2.UpcastRequest(event=_legacy_page(0))])
+        fx.send(channel, [_legacy_book(0)])
     return err.value
 
 

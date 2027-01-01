@@ -109,20 +109,25 @@ class UpcasterDispatch:
             applied.add(source)
             current = rule.run(current)
 
-    def answer(self, request: cpb.UpcastRequest) -> cpb.UpcastResponse | None:
-        """One payload of ``UpcasterService.Upcast`` in its current shape. A
-        failing rule raises, and ends the stream. None for an event that is none
-        of the aggregate's (a framework meta-event), which is never upcast."""
+    def answer(self, request: cpb.UpcastRequest) -> cpb.UpcastResponse:
+        """The payloads of one message of ``UpcasterService.Upcast``, the events of
+        a book or a lone one, in their current shape. A failing rule raises, and
+        ends the stream. An event that is none of the aggregate's (a framework
+        meta-event) is never upcast, and is left out."""
         if request.WhichOneof("input") == "lone_payload":
             readable(request.serialization, request.lone_payload.type_url)
-            return cpb.UpcastResponse(
+            lone = cpb.UpcastPayload(
                 no_sequence=cpb.NoSequence(), payload=self.upcast(request.lone_payload)
             )
-        event = stream_event(request.event)
+            return cpb.UpcastResponse(payloads=[lone])
+        upcast = (self._of_event(page) for page in request.events.pages)
+        return cpb.UpcastResponse(payloads=[one for one in upcast if one is not None])
+
+    def _of_event(self, page: types_pb2.EventPage) -> cpb.UpcastPayload | None:
+        event = stream_event(page)
         if event is None:
             return None
-        readable(request.event.serialization, event.type_url)
-        return cpb.UpcastResponse(
-            sequence=sequence_at(plain(request.event.sequence)),
-            payload=self.upcast(event),
+        readable(page.serialization, event.type_url)
+        return cpb.UpcastPayload(
+            sequence=sequence_at(plain(page.sequence)), payload=self.upcast(event)
         )

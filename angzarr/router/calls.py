@@ -1,8 +1,8 @@
 """What one stream of the component contract hands business logic, whole
 (angzarr-project docs/design/handler-contract.md section 9).
 
-A command or a fact comes in parts, one event in a message, the input last,
-once: that part says that the history before it is complete, so a stream that
+A command or a fact comes in parts, its history in event books that each hold
+many events, the input last, once: that part says that the history before it is complete, so a stream that
 ends without it is discarded. :class:`HandleCall` and :class:`RecordCall` are
 those parts gathered. A policy and a projector are sent the events of one
 delivery in one stream, its cover first and once, each event answered before
@@ -39,7 +39,8 @@ def not_whole() -> CodedError:
 @dataclass
 class History:
     """What an aggregate's logic is given of its stream: the state it starts
-    from, if one is offered, and every event after that, in order."""
+    from, if one is offered, and every event after that, in order. What was
+    cut into books is whole here."""
 
     cover: types_pb2.Cover | None = None
     snapshot: types_pb2.Snapshot | None = None
@@ -57,10 +58,24 @@ class History:
             raise not_whole()
         self.snapshot = snapshot
 
-    def _follow(self, page: types_pb2.EventPage) -> None:
-        if plain(page.sequence) < self.head():
+    def _follow(self, book: types_pb2.EventBook) -> None:
+        cover = field_of(book, "cover")
+        if self.pages and self.cover != cover:
             raise not_whole()
-        self.pages.append(page)
+        self.cover = cover
+        head = self.head()
+        for page in book.pages:
+            at = plain(page.sequence)
+            if at < head:
+                raise not_whole()
+            head = at + 1
+        self.pages.extend(book.pages)
+
+    def _of(self, cover: types_pb2.Cover | None) -> None:
+        """It is the history of the stream ``cover``, which its input names."""
+        if self.pages and self.cover != cover:
+            raise not_whole()
+        self.cover = cover
 
 
 @dataclass
@@ -85,7 +100,8 @@ class HandleCall:
                 window._follow(request.window)
             elif part == "command" and _last(parts):
                 book = _book(request.command, "command")
-                history.cover = field_of(book, "cover")
+                for of_it in (history, window):
+                    of_it._of(field_of(book, "cover"))
                 at = field_of(request.command, "recorded_at")
                 return cls(book, history, window.pages, at)
             else:
@@ -112,7 +128,7 @@ class RecordCall:
             part = request.WhichOneof("part")
             if part == "fact" and _last(parts):
                 book = _book(request.fact, "fact")
-                history.cover = field_of(book, "cover")
+                history._of(field_of(book, "cover"))
                 return cls(book, history, field_of(request.fact, "recorded_at"))
             _gather(history, request, part, allowed=True)
         raise not_whole()
@@ -134,8 +150,8 @@ def _gather(history: History, request, part: str | None, *, allowed: bool) -> No
     """``request``'s part of ``history``, where one is ``allowed``."""
     if allowed and part == "snapshot":
         history._start(request.snapshot)
-    elif allowed and part == "event":
-        history._follow(request.event)
+    elif allowed and part == "history":
+        history._follow(request.history)
     else:
         raise not_whole()
 

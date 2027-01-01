@@ -276,8 +276,18 @@ def test_every_key_declares_a_status_or_is_a_readiness_refusal():
             ("component", "from_type", "to_type"),
             None,
         ),
-        (43, "ANGZARR_REASON_COMPONENT_BUSY", ("component",), GrpcCode.UNAVAILABLE),
-        (44, "ANGZARR_REASON_COMPONENT_STOPPED", ("component",), GrpcCode.UNAVAILABLE),
+        (
+            43,
+            "ANGZARR_REASON_COMPONENT_BUSY",
+            ("name", "aggregate", "component"),
+            GrpcCode.UNAVAILABLE,
+        ),
+        (
+            44,
+            "ANGZARR_REASON_COMPONENT_STOPPED",
+            ("name", "aggregate", "component"),
+            GrpcCode.UNAVAILABLE,
+        ),
         (
             45,
             "ANGZARR_REASON_DEADLINE_PASSED",
