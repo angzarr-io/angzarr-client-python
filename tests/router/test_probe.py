@@ -7,7 +7,8 @@ over the wire and stops it. A child that names its health otherwise, or streams
 its answers otherwise, passes this package's own tests and is refused there.
 
 The program is the one named by ANGZARR_PROGRAM, or ``build/angzarr``; a machine
-without it cannot run these.
+without it cannot run these. angzarr's own repository runs them each week, with the
+program of its tree, at the commit of this one that its projects are written for.
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ _INPUTS = {
     "aggregate": ("counter", "--command", "test.counter.IncreaseBy"),
     "policy": ("reserving", "--event", "test.counter.Increased"),
     "projector": ("totals", "--event", "test.counter.Increased"),
+    "reactor": ("booking", "--event", "test.counter.Increased"),
 }
 
 
@@ -44,10 +46,8 @@ def _config(kind: str, component: str) -> str:
     launch = [sys.executable, "-m", "tests.router.child_hand", kind]
     return f"""\
 schema_version: 7
-component:
-  - name: {component}
-    kind: {kind}
-    language: python
+components:
+  {component}:
     launch: {json.dumps(launch)}
     dir: {json.dumps(str(_REPO))}
 supervision:

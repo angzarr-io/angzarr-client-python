@@ -395,9 +395,9 @@ Tests:
 - `tests/client/` — angzarr-project's `features/client` client-surface tier and
   `parity/client` against the coordinator clients and a test backend.
 - `tests/test_*.py` — unit tests.
-- `tests/router/test_probe.py` — `angzarr probe` of an aggregate, a policy and
-  a projector. It needs an angzarr program: `ANGZARR_PROGRAM`, or
-  `build/angzarr`; without one it is skipped, saying so.
+- `tests/router/test_probe.py` — `angzarr probe` of a component of each kind. It
+  needs an angzarr program: `ANGZARR_PROGRAM`, or `build/angzarr`; without one it
+  is skipped, saying so. The repository of `angzarr` runs it weekly with its own.
 
 ## License
 

@@ -369,6 +369,27 @@ def test_a_refusal_is_handed_whole_and_answers_one_fact():
     assert seen == [(*names, KEY, pack(counter_pb2.Increased()))] * 2
 
 
+@pytest.mark.parametrize(
+    ("pages", "place"), [(1, {"angzarr.event.sequence": 7}), (0, {})]
+)
+def test_a_crash_on_a_refusal_is_logged_with_the_event_if_there_is_one(
+    caplog, pages, place
+):
+    # The first event of a stream is at 0, which would be taken for the cause.
+    def refused(_command, _refusal, _ctx):
+        raise KeyError("gone")
+
+    request = _refusal()
+    del request.refusal.trigger.pages[pages:]
+    reactor = _reactor().on_refused(refused, lambda *_: Deliver())
+    _failure(reactor.handle_refusal, request)
+    [line] = caplog.records
+    fields = {name: value for name, value in vars(line).items() if "." in name}
+    assert fields.pop("angzarr.aggregate") == "counter"
+    fields.pop("angzarr.root", None)
+    assert fields == place
+
+
 def test_a_refusal_may_be_answered_with_nothing():
     assert not _told(act).handle_refusal(_refusal()).HasField("compensation")
 

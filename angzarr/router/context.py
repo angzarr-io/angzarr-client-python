@@ -305,16 +305,19 @@ class PageContext:
     cover: types_pb2.Cover | None = None
     sequence: types_pb2.Sequence = field(default_factory=types_pb2.Sequence)
     meta: types_pb2.EventMeta | None = None
+    # The sequence, where there is an event that has one: what the log says.
+    _known: int | None = field(default=None, repr=False, compare=False)
 
     @classmethod
     def of(
         cls, cover: types_pb2.Cover | None, page: types_pb2.EventPage
     ) -> PageContext:
         """The context of ``page``, a page of a book with ``cover``."""
-        sequence = types_pb2.Sequence()
+        sequence, known = types_pb2.Sequence(), None
         if page.HasField("sequence"):
             sequence.CopyFrom(page.sequence)
-        return cls(cover, sequence, field_of(page, "meta"))
+            known = sequence.sequence
+        return cls(cover, sequence, field_of(page, "meta"), known)
 
     @property
     def recorded_at(self) -> datetime:
@@ -431,8 +434,9 @@ def emitted_pages(events, next_seq: int, meta: types_pb2.EventMeta) -> list:
 
 
 def _place(ctx: PageContext) -> dict[str, object]:
-    """The stream and the sequence of ``ctx``, as a line of the log has them."""
-    return log_fields.place(ctx.cover, ctx.sequence.sequence)
+    """The stream of ``ctx``, and the sequence of its event if it has one, as a line
+    of the log has them."""
+    return log_fields.place(ctx.cover, ctx._known)
 
 
 def call(ctx: PageContext, handler: Callable, *args):
@@ -473,5 +477,4 @@ def call_input(kind: str, ctx: PageContext, handler: Callable, *args):
     except Refused as refusal:
         return refusal
     except Exception as exc:  # noqa: BLE001 - every escape is answered, coded
-        # A command or a fact has no place in its stream yet.
-        raise escaped(exc, kind, log_fields.place(ctx.cover)) from None
+        raise escaped(exc, kind, _place(ctx)) from None
