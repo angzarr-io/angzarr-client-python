@@ -2,10 +2,10 @@ name: CI
 
 # Thin by design: every step is a just recipe (see justfile). `just ci` runs
 # format + lint, the unit / router (angzarr-project's handler-contract tier)
-# / client-feature suites, and scaffolds the angzarr-project example's
-# Python domain with the angzarr CLI and checks it works against this
-# package, on every Python the package supports (requires-python's floor,
-# 3.11, to 3.13): uv runs each recipe on the matrix's Python (UV_PYTHON).
+# / client-feature suites, and writes the angzarr CLI's example application
+# and runs its components' tests over this package, on every
+# Python the package supports (requires-python's floor, 3.11, to 3.13): uv
+# runs each recipe on the matrix's Python (UV_PYTHON).
 
 on:
   push:

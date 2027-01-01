@@ -4,7 +4,6 @@
 
 ## To Do
 
-- [ ] `just codegen-check` runs a CLI (`CLI_REV`) older than the contract, and ends with 32: move it to a generator that writes for this package
 - [ ] Payloads in the `json` format are refused (`ANGZARR_REASON_FORMAT_UNSUPPORTED`): read and answer them
 - [ ] A connect timeout and keep-alive for the clients (C-0336, C-0337, `PARKED` in tests/conftest.py)
 - [ ] Buf Registry Setup: Create buf.build account, publish protos to buf.build/angzarr/angzarr

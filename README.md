@@ -40,14 +40,12 @@ pip install "angzarr @ git+https://github.com/angzarr-io/angzarr-client-python@<
 Declare components in proto with the `(io.angzarr.v1.component)`,
 `(io.angzarr.v1.command)`, `(io.angzarr.v1.fact)` and
 `(io.angzarr.v1.event)` options (see
-angzarr-project's `options.proto`), then scaffold the domain's project with
-the [angzarr CLI](https://github.com/angzarr-io/angzarr-cli): `angzarr
-scaffold python --domain <domain>` writes the domain's logic interface and
-its implementation (yours), and regenerates its plain types (`domain.py`),
-its dispatch for this package's router (`_gen`), its `ComponentDescriptor`
-(`_descriptor.py`) and its child-process entry point (`main.py`). The CLI's
-README says what each file holds. `just codegen-check` runs it against this
-package.
+angzarr-project's `options.proto`), then have them written by
+`angzarr`, the program of [angzarr](https://github.com/angzarr-io/angzarr#the-angzarr-command):
+`angzarr scaffold python` writes the project of one component, and
+`angzarr scaffold app shop --lang python` a whole application, an example to run and
+change, whose `README.md` says what each file holds. `just codegen-check` runs the
+example's tests over this package.
 
 Implement the stub and host it:
 
@@ -382,7 +380,7 @@ router tier's fixtures).
 | `just cli` | install the angzarr CLI at the pinned `CLI_REV` into `.tools/` with cargo (`ANGZARR_CLI=<binary>` uses another build) |
 | `just contract-gen` | generate the handler-contract tier's fixture messages into `tests/router/gen/` |
 | `just test` | `proto` and `contract-gen`, then unit, router (handler-contract tier) and client-feature tests |
-| `just codegen-check` | scaffold angzarr-project's example Python domain (the player) with the CLI and check its dispatch imports, its host registers it and its descriptor loads |
+| `just codegen-check` | write the CLI's example application in Python and run its components' tests over this package |
 | `just ci` | format check + lint + `test` + `codegen-check` (what CI runs) |
 | `just clean` | remove generated protos and rendered code |
 

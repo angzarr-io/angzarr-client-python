@@ -7,12 +7,11 @@ TOP := justfile_directory()
 # Shared hooks from the spec submodule (scan-secrets, submodule guards).
 import? 'angzarr-project/submodule.just'
 
-# The angzarr CLI whose Python scaffold `codegen-check` runs: angzarr-cli,
-# whose `scaffold python` is angzarr-build's scaffold_python_into, built at
-# this full commit into .tools/ (`just cli`). ANGZARR_CLI points at another
-# binary instead (e.g. a local angzarr-cli build).
-CLI_REPO := "https://github.com/angzarr-io/angzarr-cli.git"
-CLI_REV := "b61357e559de8a58af41dcdf50e2f951103a673c"
+# The `angzarr` program whose Python scaffold `codegen-check` runs, built from
+# angzarr at this full commit into .tools/ (`just cli`). ANGZARR_CLI names
+# another build of it instead.
+CLI_REPO := "https://github.com/angzarr-io/angzarr"
+CLI_REV := "d04acff5c51534cf420e7cee027a8d03b1d3aa3d"
 CLI := env_var_or_default("ANGZARR_CLI", TOP / ".tools" / "bin" / "angzarr")
 
 
@@ -25,22 +24,15 @@ default:
 proto:
     cd {{TOP}} && uv run --extra dev python scripts/proto_build.py proto
 
-# Install the angzarr CLI at CLI_REV into .tools/ with cargo (skipped when
-# ANGZARR_CLI names another binary). The source is CLI_REV's tree alone,
-# fetched into a scratch directory without its submodule (the spec, which
-# only the CLI's tests read; `cargo install --git` would fetch it too), and
-# built from inside it, so its rust-toolchain.toml picks the toolchain.
+# Install the angzarr CLI at CLI_REV into .tools/ with cargo, which takes protoc
+# (skipped when ANGZARR_CLI names another build).
 cli:
     #!/usr/bin/env bash
     set -euo pipefail
     if [ -n "${ANGZARR_CLI:-}" ]; then echo "using ANGZARR_CLI=$ANGZARR_CLI"; exit 0; fi
     if [ -x "{{CLI}}" ] && [ "$(cat {{TOP}}/.tools/angzarr.rev 2>/dev/null)" = "{{CLI_REV}}" ]; then exit 0; fi
-    src="$(mktemp -d)"
-    trap 'rm -rf "$src"' EXIT
-    git init --quiet "$src"
-    git -C "$src" fetch --quiet --depth 1 "{{CLI_REPO}}" "{{CLI_REV}}"
-    git -C "$src" checkout --quiet --detach FETCH_HEAD
-    (cd "$src" && cargo install --quiet --locked --path crates/angzarr-cli --root "{{TOP}}/.tools")
+    cargo install --quiet --locked --git "{{CLI_REPO}}" --rev "{{CLI_REV}}" \
+        --root "{{TOP}}/.tools" angzarr-cli
     echo "{{CLI_REV}}" > "{{TOP}}/.tools/angzarr.rev"
 
 # The handler-contract tier's fixture messages
@@ -49,22 +41,19 @@ cli:
 contract-gen:
     cd {{TOP}} && uv run --extra dev python scripts/proto_build.py fixtures
 
-# Scaffold the angzarr-project example's Python domain (the player) with the
-# CLI at CLI_REV and prove the project works against this package: its
-# generated dispatch imports, its host registers the domain, its descriptor
-# loads (scripts/check_scaffold.py). buf reads the protos at the submodule's
-# commit from git: the CLI's directory input resolves its paths from the
-# project, not the directory.
+# Write the CLI's example application in Python and run the tests of its
+# components over this package: what the CLI at CLI_REV generates imports and
+# does its work on the library of this tree. The tests that start the whole
+# application need `angzarr-app` and are run weekly in angzarr's repository.
 codegen-check: cli
     #!/usr/bin/env bash
     set -euo pipefail
     rm -rf {{TOP}}/.codegen-check
-    rev="$(git -C {{TOP}}/angzarr-project rev-parse HEAD)"
-    "{{CLI}}" --format text scaffold python -I {{TOP}}/angzarr-project/proto \
-        --src {{TOP}}/.codegen-check/player --domain player --no-lock \
-        --proto-git https://github.com/angzarr-io/angzarr-project.git --proto-ref "$rev" \
-        io/angzarr/examples/v1/player.proto > /dev/null
-    cd {{TOP}} && uv run python scripts/check_scaffold.py .codegen-check/player player
+    "{{CLI}}" --format text scaffold app shop --lang python \
+        --dir {{TOP}}/.codegen-check > /dev/null
+    cd {{TOP}}/.codegen-check/shop
+    PYTHONPATH=src uv run --project {{TOP}} --extra dev pytest -q \
+        --ignore tests/test_app.py --ignore tests/test_rules.py
 
 # Everything the tests need: the protos and the tier's fixture messages.
 prepare: proto contract-gen

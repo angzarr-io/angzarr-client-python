@@ -2,7 +2,8 @@ name: Toolchains
 description: >
   The tools the justfile recipes call: just, uv, buf (the CLI's scaffold
   runs it) and Rust (cargo builds the angzarr CLI at the justfile's
-  CLI_REV; ubuntu-latest has it); protoc comes from grpcio-tools.
+  CLI_REV; ubuntu-latest has it), and protoc, which that build and the
+  scaffold run; the package's own protos are built with grpcio-tools'.
 runs:
   using: composite
   steps:
@@ -11,3 +12,6 @@ runs:
     - uses: bufbuild/buf-action@v1
       with:
         setup_only: true
+    - uses: ctxloom/ci/.github/actions/setup-protoc@fa01764571615bd3174313e84631bdd5c13a02e6 # main 2026-11-12, by checksum
+      with:
+        version: "21.12"
