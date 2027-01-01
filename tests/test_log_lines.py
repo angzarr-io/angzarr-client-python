@@ -17,6 +17,7 @@ import pytest
 
 import angzarr
 from angzarr import _log_fields as log_fields
+from angzarr.proto.io.angzarr.v1 import types_pb2
 
 PACKAGE = Path(angzarr.__file__).parent
 WRITES = {"debug", "info", "warning", "error", "exception", "critical", "log"}
@@ -24,13 +25,13 @@ WRITES = {"debug", "info", "warning", "error", "exception", "critical", "log"}
 # Each key, and its fields, by the names that angzarr-project's
 # docs/design/logging.md section 2 has: what who reads the log goes by.
 LINES = {
-    "applier_escaped": set(),
+    "applier_escaped": {*log_fields.PLACE},
     "async_loop_left": set(),
     "child_started": {"angzarr.listen"},
     "dispatch_failed": set(),
     "error_shortened": {"error.type", "exception.message"},
     "event_without_handler": {"angzarr.message.type"},
-    "handler_escaped": set(),
+    "handler_escaped": {*log_fields.PLACE},
     "readiness_probe_failed": {"angzarr.probe"},
     "readiness_probe_panicked": {"angzarr.probe"},
     "readiness_probe_timed_out": {"angzarr.probe"},
@@ -71,6 +72,9 @@ def _name(key: ast.expr) -> str:
 def _fields(line: ast.Call) -> list[str]:
     """Its fields; a name that is not one of ``_log_fields`` fails here."""
     extra = {word.arg: word.value for word in line.keywords}.get("extra")
+    if isinstance(extra, ast.Name):
+        assert extra.id == "place"  # What log_fields.place answers.
+        return [*log_fields.PLACE]
     return [] if extra is None else [_name(key) for key in extra.keys]
 
 
@@ -86,6 +90,22 @@ def test_a_line_is_a_key_and_fields_that_no_record_has(line):
     assert all("." in field for field in fields)
     # Raises for a name that a record has.
     logging.getLogger("any").makeRecord("any", 0, "", 0, key, (), None, extra=fields)
+
+
+def test_a_place_has_what_is_known_of_it():
+    cover = types_pb2.Cover(aggregate="order")
+    assert log_fields.place(None) == {}
+    assert log_fields.place(cover, 0) == {
+        "angzarr.aggregate": "order",
+        "angzarr.event.sequence": 0,
+    }
+    cover.root.value = bytes(range(16))
+    assert log_fields.place(cover) == {
+        "angzarr.aggregate": "order",
+        "angzarr.root": "00010203-0405-0607-0809-0a0b0c0d0e0f",
+    }
+    cover.root.value = b"\x01\x02"
+    assert log_fields.place(cover)["angzarr.root"] == "0102"
 
 
 def test_the_lines_are_these():

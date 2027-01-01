@@ -15,6 +15,7 @@ from google.protobuf import any_pb2
 from google.protobuf.message import DecodeError, Message
 from google.protobuf.timestamp_pb2 import Timestamp
 
+from .. import _log_fields as log_fields
 from .._times import EPOCH
 from ..proto.io.angzarr.v1 import reason_args, types_pb2
 from .calls import HandleCall, History, RecordCall, field_of, plain
@@ -406,7 +407,7 @@ def fold_failed(code: str, state, event, ctx, exc: BaseException) -> CodedError:
         reason_args.TYPE_URL: event.type_url,
         reason_args.STATE_TYPE_URL: state_type_url(state),
     }
-    return CodedError(code, extras={**args, **as_cause(exc)})
+    return CodedError(code, extras={**args, **as_cause(exc, _place(ctx))})
 
 
 def _emitted_page(event, sequence: int, meta) -> types_pb2.EventPage:
@@ -429,6 +430,11 @@ def emitted_pages(events, next_seq: int, meta: types_pb2.EventMeta) -> list:
     ]
 
 
+def _place(ctx: PageContext) -> dict[str, object]:
+    """The stream and the sequence of ``ctx``, as a line of the log has them."""
+    return log_fields.place(ctx.cover, ctx.sequence.sequence)
+
+
 def call(ctx: PageContext, handler: Callable, *args):
     """Run business code that may not refuse under ``ctx``, answering what
     escapes it coded (:func:`escaped`)."""
@@ -436,7 +442,7 @@ def call(ctx: PageContext, handler: Callable, *args):
         with handling(ctx):
             return handler(*args)
     except Exception as exc:  # noqa: BLE001 - every escape is answered, coded
-        raise escaped(exc) from None
+        raise escaped(exc, place=_place(ctx)) from None
 
 
 def written(event: any_pb2.Any, handler: Callable) -> Callable:
@@ -467,4 +473,5 @@ def call_input(kind: str, ctx: PageContext, handler: Callable, *args):
     except Refused as refusal:
         return refusal
     except Exception as exc:  # noqa: BLE001 - every escape is answered, coded
-        raise escaped(exc, kind) from None
+        # A command or a fact has no place in its stream yet.
+        raise escaped(exc, kind, log_fields.place(ctx.cover)) from None

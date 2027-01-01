@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import pytest
 
+from angzarr.helpers import bytes_to_uuid_text
 from angzarr.proto.io.angzarr.v1 import types_pb2
 from angzarr.router import (
     CodedError,
@@ -85,11 +86,46 @@ def test_the_finisher_is_handed_a_book_of_the_one_event():
 
 def test_an_event_that_no_fold_takes_is_told_of_by_its_type(caplog):
     # It is answered as handled: the log alone says that nothing was done.
-    _one(ProjectorDispatch("p", lambda: None))
+    # It follows what it has a fold for, so that is no fault, and no warning.
+    with caplog.at_level("DEBUG", "angzarr.router.projector"):
+        _one(ProjectorDispatch("p", lambda: None))
     line = caplog.records[0]
-    assert (line.name, line.levelname) == ("angzarr.router.projector", "WARNING")
+    assert (line.name, line.levelname) == ("angzarr.router.projector", "DEBUG")
     assert line.getMessage() == "event_without_handler"
     assert vars(line)["angzarr.message.type"] == "test.counter.Increased"
+
+
+def test_a_fold_that_crashes_is_logged_with_the_event(caplog):
+    # A reader sees by it that a traceback after this one is of the same event.
+    fold = _raising(KeyError("gone"))
+    with pytest.raises(CodedError):
+        fx.dispatch(fold, fx.tracked_book("counter-1", [4]))
+    [line] = caplog.records
+    assert line.getMessage() == "applier_escaped"
+    assert _place(line) == _PLACE
+
+
+def test_a_finisher_that_crashes_is_logged_with_the_event(caplog):
+    def finisher(_projection, _book):
+        raise KeyError("gone")
+
+    projector = ProjectorDispatch("p", lambda: None).finish(finisher)
+    projector.on_event(INCREASED, lambda *_: None)
+    with pytest.raises(CodedError):
+        fx.dispatch(projector, fx.tracked_book("counter-1", [4]))
+    [line] = caplog.records
+    assert line.getMessage() == "handler_escaped"
+    assert _place(line) == _PLACE
+
+
+_ROOT = bytes_to_uuid_text(fx.cover_of("counter", "counter-1").root.value)
+_PLACE = ("counter", _ROOT, 4)
+
+
+def _place(line) -> tuple:
+    fields = vars(line)
+    stream = fields["angzarr.aggregate"], fields["angzarr.root"]
+    return *stream, fields["angzarr.event.sequence"]
 
 
 def test_a_failure_that_may_pass_is_answered_as_it_is():

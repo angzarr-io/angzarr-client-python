@@ -140,7 +140,7 @@ class ProjectorDispatch:
             missing = unwritten(event)
             if missing is not None:
                 raise missing
-            _log.warning(
+            _log.debug(
                 "event_without_handler",
                 extra={log_fields.MESSAGE_TYPE: type_name(event.type_url)},
             )

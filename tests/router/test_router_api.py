@@ -277,6 +277,9 @@ def test_what_escapes_is_logged_never_answered(caplog, escaped, status, extras):
     assert (err.code, err.grpc, err.extras) == (_UNHANDLED, status, extras)
     [record] = caplog.records
     assert (record.msg, record.exc_info[1]) == ("handler_escaped", escaped)
+    # The stream that it was sent to; a command has no place in it.
+    assert vars(record)["angzarr.aggregate"] == "counter"
+    assert "angzarr.event.sequence" not in vars(record)
     assert "socket gone" not in str(err)
 
 

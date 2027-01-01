@@ -302,37 +302,40 @@ def unknown_type(code: str, type_url: str) -> CodedError:
     return CodedError(code, None, {reason_args.TYPE_URL: type_url})
 
 
-def escaped(exc: BaseException, kind: str = "event") -> CodedError:
+def escaped(
+    exc: BaseException, kind: str = "event", place: dict[str, object] | None = None
+) -> CodedError:
     """What an exception escaping business code that may not refuse is
     answered as: a coded error as itself (a payload of ``kind`` that does not
     decode naming it), a :class:`Refused` as the bug it
     is there, an :class:`UnclassifiedError` as
     ``ANGZARR_REASON_UNHANDLED_HANDLER_ERROR`` with no cause, anything else
-    as a panic. Logs what escaped."""
+    as a panic. Logs what escaped, with ``place``, the fields of the stream and
+    the event that it was handed."""
     if isinstance(exc, CodedError):
         return of_kind(exc, kind)
     if isinstance(exc, Refused):
         return exc.as_bug()
-    _log.error("handler_escaped", exc_info=exc)
+    _log.error("handler_escaped", exc_info=exc, extra=place)
     if isinstance(exc, UnclassifiedError):
         return CodedError(UNHANDLED_HANDLER_ERROR)
     return panicked()
 
 
-def as_cause(exc: BaseException) -> dict[str, str]:
+def as_cause(exc: BaseException, place: dict[str, object]) -> dict[str, str]:
     """A failing applier's or fold's failure as the ``cause`` args of the
     ``ANGZARR_REASON_FOLD_FAILED`` it causes, as Rust's router flattens it: a
     coded error's whole diagnostic (a :class:`Bug` is
     ``ANGZARR_REASON_UNHANDLED_HANDLER_ERROR`` with its own cause beneath,
     ``cause.cause``), a refusal's key, and none for an unclassified error,
-    which is logged here. Any other exception is a crash, and raised as one
+    which is logged here, with ``place`` as :func:`escaped` has it. Any other exception is a crash, and raised as one
     (:func:`panicked`): it is no failure of the fold's own."""
     if isinstance(exc, CodedError):
         coded = of_kind(exc, "event")
         return flatten(reason_args.CAUSE, coded.code, coded.extras)
     if isinstance(exc, Refused):
         return {reason_args.CAUSE: exc.key}
-    _log.error("applier_escaped", exc_info=exc)
+    _log.error("applier_escaped", exc_info=exc, extra=place)
     if isinstance(exc, UnclassifiedError):
         return {}
     raise panicked() from None
